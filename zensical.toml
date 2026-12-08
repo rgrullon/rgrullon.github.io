@@ -1,0 +1,138 @@
+[project]
+site_name = "Learning Log"
+site_description = "Learning Bash, Python, CI/CD, IaC, Azure and AI for OpenStack and Linux operations, in public."
+site_url = "https://rgrullon.github.io/learning-log/"
+# repo_url = "https://github.com/rgrullon/learning-log"
+extra_css = ["stylesheets/extra.css"]
+
+# The nav between these markers is rewritten by scripts/build_pages.py. Edit anything outside them.
+# BEGIN GENERATED NAV
+nav = [
+  { "Home" = "index.md" },
+  { "Resume" = "resume.md" },
+  { "Projects" = "projects/index.md" },
+  { "Progress" = ["progress.md", { "Skills" = "skills.md" }] },
+  { "Plan" = [
+    "plan/index.md",
+    { "Prep (Dec–Jan)" = "plan/prep.md" },
+    { "Linux + Bash" = [{ "Week 1 · Shell Foundations" = "plan/week-01.md" }, { "Week 2 · Text, Streams & Variables" = "plan/week-02.md" }, { "Week 3 · Processes, Git & Practice" = "plan/week-03.md" }, { "Week 4 · Bash Scripting I" = "plan/week-04.md" }, { "Week 5 · Bash Scripting II" = "plan/week-05.md" }, { "Week 6 · Bash for OpenStack & Ceph" = "plan/week-06.md" }, { "Week 7 · Repo Hygiene & the OSD Drain Project" = "plan/week-07.md" }] },
+    { "Python + OpenStack SDK" = [{ "Week 8 · Python Foundations I" = "plan/week-08.md" }, { "Week 9 · Python Foundations II" = "plan/week-09.md" }, { "Week 10 · Packages, Tests & the SDK" = "plan/week-10.md" }, { "Week 11 · OpenStack SDK in Depth" = "plan/week-11.md" }, { "Week 12 · Concurrency, Types & the Drain Project" = "plan/week-12.md" }] },
+    { "Intermediate Python" = [{ "Week 13 · Classes & Data Modeling" = "plan/week-13.md" }, { "Week 14 · Dunders, Generators & Context Managers" = "plan/week-14.md" }, { "Week 15 · Decorators, Collections & the Check Framework" = "plan/week-15.md" }, { "Week 16 · Regex, REST & the Log Correlator" = "plan/week-16.md" }, { "Week 17 · Python Engineering" = "plan/week-17.md" }, { "Week 18 · Debugging & the Intermediate Python Gate" = "plan/week-18.md" }] },
+    { "CI/CD + Containers" = [{ "Week 19 · CI with GitHub Actions" = "plan/week-19.md" }, { "Week 20 · Containers, Releases & DevSecOps" = "plan/week-20.md" }, { "Week 21 · Runners & the Full CI/CD Project" = "plan/week-21.md" }] },
+    { "Ansible · Kolla · Terraform" = [{ "Week 22 · Ansible Core" = "plan/week-22.md" }, { "Week 23 · Ansible Roles & OpenStack Provisioning" = "plan/week-23.md" }, { "Week 24 · Kolla-Ansible Inside Out" = "plan/week-24.md" }, { "Week 25 · Kolla Day 2 & the Config Manager" = "plan/week-25.md" }, { "Week 26 · Terraform + OpenStack" = "plan/week-26.md" }, { "Week 27 · Terraform State & the Full IaC Project" = "plan/week-27.md" }] },
+    { "Kubernetes, GitOps + Observability" = [{ "Week 28 · Kubernetes for Operators" = "plan/week-28.md" }, { "Week 29 · GitOps, Secrets & Metrics" = "plan/week-29.md" }, { "Week 30 · Dashboards, Alerts, SLOs & the GitOps Project" = "plan/week-30.md" }] },
+    { "Azure + Hybrid" = [{ "Week 31 · Azure for OpenStack Engineers" = "plan/week-31.md" }, { "Week 32 · Terraform on Azure & the Two-Cloud Inventory" = "plan/week-32.md" }, { "Week 33 · Hybrid Operations" = "plan/week-33.md" }] },
+    { "AI for OpenStack + Linux" = [{ "Week 34 · How LLMs Work + the Claude API" = "plan/week-34.md" }, { "Week 35 · Prompting, Pairing & Ticket Assist" = "plan/week-35.md" }, { "Week 36 · Tool Use, Agents & Retrieval" = "plan/week-36.md" }, { "Week 37 · MCP, Evals & the Ops Copilot" = "plan/week-37.md" }, { "Week 38 · AI in Pipelines & Safety" = "plan/week-38.md" }] },
+    { "Capstone + Showcase" = [{ "Week 39 · Capstone: Node Decom Suite I" = "plan/week-39.md" }, { "Week 40 · Capstone: Node Decom Suite II" = "plan/week-40.md" }, { "Week 41 · Showcase" = "plan/week-41.md" }] },
+    { "Pre-trip catch-up (Mar 22)" = "plan/catch-up-1.md" },
+    { "Vacation (Mar 29)" = "plan/break-1.md" },
+    { "Vacation (Apr 5)" = "plan/break-2.md" },
+    { "Re-entry week (Apr 12)" = "plan/catch-up-2.md" },
+    { "Optional extras" = "plan/optional.md" },
+  ] },
+  { "Posts" = "posts/index.md" },
+]
+# END GENERATED NAV
+
+[project.theme]
+# variant = "classic"
+# custom_dir = "overrides"
+# favicon = "images/favicon.png"
+language = "en"
+features = [
+  "announce.dismiss",
+  # "content.action.edit",
+  # "content.action.view",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  # "header.autohide",
+  # "navigation.expand",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  # "navigation.instant.progress",
+  "navigation.path",
+  # "navigation.prune",
+  "navigation.sections",
+  "navigation.tabs",
+  # "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  # "toc.follow",
+  # "toc.integrate",
+]
+
+# logo = "assets/logo.png"
+
+# [project.theme.icon]
+# logo = "lucide/smile"
+
+# [project.theme.font]
+# text = "Inter"
+# code = "Jetbrains Mono"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+# [[project.extra.social]]
+# icon = "fontawesome/brands/github"
+# link = "https://github.com/user/repo"
+
+# [[project.extra.social]]
+# icon = "fontawesome/brands/mastodon"
+# link = "https://fosstodon.org/@user"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.arithmatex.generic = true
+pymdownx.betterem = {}
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+# pymdownx.snippets.base_path = "includes"
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}

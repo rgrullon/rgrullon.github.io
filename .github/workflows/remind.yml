@@ -1,0 +1,40 @@
+# Sends today's study session by push (ntfy) and/or email, Monday to Thursday.
+# Setup: add repo secrets (Settings → Secrets and variables → Actions). See README "Reminders".
+#   Push:  NTFY_TOPIC
+#   Email: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, MAIL_TO
+# With no secrets set, the job just prints the reminder and succeeds.
+name: Daily reminder
+
+on:
+  schedule:
+    # Cron runs in UTC: 11:30 UTC is 7:30 AM Eastern in summer and 6:30 AM in winter.
+    # GitHub may start scheduled jobs a few minutes late.
+    - cron: "30 11 * * 1-4"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print the reminder instead of sending it"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install PyYAML==6.0.4
+      - run: python scripts/notify.py ${{ inputs.dry_run && '--dry-run --force' || '' }}
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}

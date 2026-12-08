@@ -1,0 +1,48 @@
+# Your progress. This is the file you edit day to day; build_pages.py turns it into the site.
+# Commit and push, and GitHub Actions publishes the update. Run `python scripts/build_pages.py --check` first.
+#
+# Day ids are on each Plan page (and in data/plan.yaml): b1..b77, py-oop-1, az-c-1, ai-f-1, show-1, ...
+# Week keys (for checkpoints and reading labs): linux-1..7, python-1..5, pyplus-1..6, cicd-1..3,
+#   iac-1..6, k8s-1..3, azure-1..3, ai-1..5, capstone-1..3   (for example: linux-1, k8s-2)
+
+profile:
+  name: Ramon
+  headline: >-
+    Cloud engineer building DevOps skills in public: Bash, Python, CI/CD, Kubernetes,
+    infrastructure as code, observability, Azure and AI, all on OpenStack, Ceph and Linux.
+  github: "https://github.com/rgrullon"      # https://github.com/your-username
+  linkedin: ""    # https://www.linkedin.com/in/your-profile
+
+# Reminders and the calendar feed use these. Times are local to `timezone`.
+schedule:
+  timezone: America/New_York
+  study_time: "19:00"      # when your calendar shows the session
+  session_minutes: 90
+  move_up: true            # work ahead (any day, even Fri–Sun) and later sessions move up; false keeps the dates
+
+# Days you can't study (sick, travel, on-call). Any session on these days moves to the next free one.
+#   - 2027-02-03
+#   - "2027-06-14..2027-06-17"
+# Holidays and your trip are already in data/plan.yaml.
+days_off: []
+
+# Prep tasks (Dec 7 – Jan 10). Mark one finished with:  prep-wsl: done
+prep: {}
+
+# One entry per day you work on:
+#   b1: { status: done, date: 2027-01-11, link: "https://github.com/you/sysadmin-scripts/commit/abc123", note: "What clicked or what was hard" }
+#   b2: { status: doing, date: 2027-01-12 }
+days: {}
+
+#   w1: { passed: true, date: 2027-01-17, note: "Shaky on redirection order, re-drill next week" }
+checkpoints: {}
+
+#   w1: { done: true, link: "https://github.com/you/sysadmin-scripts/blob/main/reading-labs/w1-ssh-fails.sh" }
+reading_labs: {}
+
+# Levels: 0 not yet · 1 can follow it · 2 can do it with docs · 3 from memory and can teach it
+#   py-collections: { level: 2, evidence: "https://github.com/you/python-tools/blob/main/audit.py" }
+skills: {}
+
+#   - { title: "Safe hypervisor drains with the OpenStack SDK", date: 2027-03-01, url: "posts/hypervisor-drains.md" }
+posts: []

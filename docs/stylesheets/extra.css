@@ -1,0 +1,46 @@
+/* Site colours: deep teal ink with a bright cyan accent, tuned for light and dark. */
+:root, [data-md-color-scheme="default"] {
+  --md-primary-fg-color: #0d3b4a;
+  --md-primary-fg-color--light: #1d5a6d;
+  --md-primary-fg-color--dark: #072a35;
+  --md-accent-fg-color: #0a83a8;
+  --ll-track: #e4e8ec;
+  --ll-fill: #0a83a8;
+  --ll-ok: #18794e;
+  --md-typeset-a-color: #0a6f8f;
+}
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #0f2f3a;
+  --md-primary-fg-color--light: #1c4756;
+  --md-primary-fg-color--dark: #08212a;
+  --md-accent-fg-color: #38c8f0;
+  --ll-track: #2a3138;
+  --ll-fill: #38c8f0;
+  --ll-ok: #4ade80;
+  --md-typeset-a-color: #5fd3f5;
+}
+
+.ll-lede { font-size: 1.15rem; max-width: 60ch; color: var(--md-default-fg-color--light); }
+
+.ll-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.ll-stats > div { border-top: 3px solid var(--md-default-fg-color); padding-top: .5rem; font-size: .8rem; color: var(--md-default-fg-color--light); }
+.ll-stats span { display: block; font-size: 2rem; font-weight: 700; line-height: 1.1; color: var(--md-default-fg-color); white-space: nowrap; }
+.ll-stats small { font-size: .9rem; font-weight: 500; color: var(--md-default-fg-color--light); }
+
+.ll-phases { display: grid; gap: .55rem; }
+.ll-phases > div { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) 3.5rem; gap: .8rem; align-items: center; }
+.ll-pname { font-size: .8rem; }
+.ll-pval { font-size: .8rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--md-default-fg-color--light); }
+.ll-bar { display: block; height: .7rem; border-radius: 3px; background: var(--ll-track); overflow: hidden; }
+.ll-bar > span { display: block; height: 100%; background: var(--ll-fill); }
+
+.ll-badge { display: inline-block; font-size: .7rem; font-weight: 600; padding: .05rem .55rem; border-radius: 99px; border: 1px solid var(--md-default-fg-color--lighter); color: var(--md-default-fg-color--light); }
+.ll-badge.ll-done { border-color: var(--ll-ok); color: var(--ll-ok); }
+.ll-badge.ll-doing { border-color: var(--ll-fill); color: var(--ll-fill); }
+.ll-dots { letter-spacing: .1em; white-space: nowrap; }
+
+@media (max-width: 40em) {
+  .ll-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ll-phases > div { grid-template-columns: minmax(0, 1fr) 3.5rem; }
+  .ll-bar { grid-column: 1 / -1; grid-row: 2; }
+}
