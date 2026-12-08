@@ -1,7 +1,7 @@
 [project]
 site_name = "Learning Log"
 site_description = "Learning Bash, Python, CI/CD, IaC, Azure and AI for OpenStack and Linux operations, in public."
-site_url = "https://rgrullon.github.io/learning-log/"
+site_url = "https://rgrullon.github.io/"
 # repo_url = "https://github.com/rgrullon/learning-log"
 extra_css = ["stylesheets/extra.css"]
 
