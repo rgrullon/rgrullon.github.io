@@ -27,7 +27,16 @@ schedule:
 days_off: []
 
 # Prep tasks (Dec 7 – Jan 10). Mark one finished with:  prep-wsl: done
-prep: {}
+prep:
+  prep-wsl: done
+  prep-ssh: done
+  prep-editor: done
+  prep-os-lab: done
+  prep-az-lab: done
+  prep-repo: done
+  prep-venv: done
+  prep-pages: done
+  prep-schedule: done
 
 # One entry per day you work on:
 #   b1: { status: done, date: 2027-01-11, link: "https://github.com/you/sysadmin-scripts/commit/abc123", note: "What clicked or what was hard" }
