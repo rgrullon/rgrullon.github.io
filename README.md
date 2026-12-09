@@ -4,7 +4,7 @@ My public learning site: a 10-month plan toward a DevOps role (Linux + Bash → 
 
 Built with [Zensical](https://zensical.org) (from the Material for MkDocs team), entirely in a Python venv, hosted free on GitHub Pages.
 
-## Run it locally (WSL / Ubuntu)
+## Run it locally (Ubuntu)
 
 ```bash
 sudo apt install -y python3-venv          # once

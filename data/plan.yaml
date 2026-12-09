@@ -51,9 +51,9 @@ prep:
   title: Workstation and Lab
   tasks:
   - id: prep-wsl
-    text: Update WSL Ubuntu, install `git python3-venv python3-pip jq shellcheck`
+    text: Update Ubuntu, install `git python3-venv python3-pip jq shellcheck`
   - id: prep-editor
-    text: VS Code with the WSL and Python extensions
+    text: VS Code with the Python extension
   - id: prep-ssh
     text: GitHub SSH key added and tested with `ssh -T git@github.com`
   - id: prep-os-lab
