@@ -38,6 +38,7 @@ prep:
   prep-pages: done
   prep-schedule: done
   prep-profile: done
+  prep-resume: done
 
 # One entry per day you work on:
 #   b1: { status: done, date: 2027-01-11, link: "https://github.com/you/sysadmin-scripts/commit/abc123", note: "What clicked or what was hard" }
