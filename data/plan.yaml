@@ -17,6 +17,9 @@ days_off:
   note: Labor Day
 - date: '2027-11-25'
   note: Thanksgiving
+- from: '2027-12-27'
+  to: '2027-12-30'
+  note: Week between Christmas and New Year's
 phases:
 - key: linux
   name: Linux + Bash
@@ -31,10 +34,10 @@ phases:
   name: CI/CD + Containers
   mode: pair
 - key: iac
-  name: Ansible · Kolla · Terraform
+  name: Ansible · Kolla · S3 · OpenTofu · OpenBao
   mode: pair
 - key: k8s
-  name: Kubernetes, GitOps + Observability
+  name: Kubernetes + CKA, GitOps, Observability
   mode: pair
 - key: azure
   name: Azure + Hybrid
@@ -3465,6 +3468,11 @@ weeks:
       url: https://github.com/marketplace/actions/setup-python
   - id: b46
     title: Docker Basics
+    watch_first:
+    - title: 1.1 What a container really is
+      url: https://camilool8.github.io/kubestronaut-learn/01-containers/1-1-what-container-really-is/
+    - title: 1.2 Images, layers, tags and digests
+      url: https://camilool8.github.io/kubestronaut-learn/01-containers/1-2-images-layers-tags-digests/
     core: >-
       An image is a stack of read-only layers built from a Dockerfile; a container is a running copy. Multi-stage
       builds leave build tools out of the final image.
@@ -3538,6 +3546,11 @@ weeks:
   days:
   - id: dv-docker-2
     title: Docker in Depth
+    watch_first:
+    - title: 1.3 Building small, safe images
+      url: https://camilool8.github.io/kubestronaut-learn/01-containers/1-3-building-small-safe-images/
+    - title: 1.4 Registries and distribution
+      url: https://camilool8.github.io/kubestronaut-learn/01-containers/1-4-registries-distribution/
     core: >-
       Compose runs several containers together on a private network. Smaller, non-root images have less to attack.
     how:
@@ -4477,26 +4490,351 @@ weeks:
     - Explain your config checker
     drill: Explain your upgrade sequence and the rollback point at each step.
 - phase: iac
+  key: s3-1
+  title: S3 Object Storage on Ceph
+  theme: RGW, boto3, backups
+  days:
+  - id: s3-basics
+    title: S3 Basics on Ceph RGW
+    core: >-
+      Object storage is HTTP. You PUT and GET whole objects by name, and every request is signed with a secret key.
+      Ceph's RADOS Gateway (RGW) speaks the same S3 API as AWS, so what you learn here works on both.
+    visual: |
+      flowchart LR
+        C["AWS CLI, boto3,<br>OpenTofu"] -->|"signed HTTPS"| R["RGW"]
+        R -->|"whose key is this?"| K["Keystone"]
+        R --> I["index pool<br>list of keys"]
+        R --> D["data pool<br>the bytes"]
+    how:
+    - >-
+      A bucket holds objects. An object is a key (its full name), its bytes, and some metadata. There are no folders:
+      the slashes are just part of the key.
+    - >-
+      Same Ceph, three front doors. RBD is a disk for one VM, CephFS is a shared file system, RGW is files over
+      HTTP for apps, backups and state.
+    - >-
+      The secret key never travels. Your client uses it to sign each request, and RGW checks the signature. With
+      Keystone, `openstack ec2 credentials create` gives you the key pair.
+    - >-
+      Path style puts the bucket after the host (`rgw.lab/ramon-lab/key`). AWS prefers it in front of the host (`ramon-lab.rgw.lab/key`),
+      which needs wildcard DNS and certificates. In a lab, use path style.
+    - >-
+      The region only has to be one that RGW accepts. `us-east-1` works because the client then sends no location
+      when it creates a bucket.
+    example:
+      lang: bash
+      code: |
+        # Your keys, and where S3 lives: same host and port as Swift, without the /swift/v1 path
+        openstack ec2 credentials create -c access -c secret
+        openstack catalog show object-store -c endpoints
+
+        aws configure --profile lab                     # paste the keys; region us-east-1, output json
+        aws configure set endpoint_url https://rgw.lab:8080 --profile lab
+        aws configure set s3.signature_version s3v4 --profile lab
+        aws configure set request_checksum_calculation when_required --profile lab
+        aws configure set response_checksum_validation when_required --profile lab
+        export AWS_PROFILE=lab
+
+        aws s3 mb s3://ramon-lab
+        echo "hello from RGW" > note.txt
+        aws s3 cp note.txt s3://ramon-lab/notes/2027/note.txt
+        aws s3 ls s3://ramon-lab/
+        aws s3 ls s3://ramon-lab --recursive
+        aws s3api head-object --bucket ramon-lab --key notes/2027/note.txt
+
+        # The same object with no signature
+        curl -s https://rgw.lab:8080/ramon-lab/notes/2027/note.txt | grep -o '<Code>[^<]*'
+    output: |
+      make_bucket: ramon-lab
+      upload: ./note.txt to s3://ramon-lab/notes/2027/note.txt
+                                 PRE notes/                       ← looks like a folder, it's only a prefix
+      2027-08-04 19:12:41         15 notes/2027/note.txt          ← the real key
+      {
+          "AcceptRanges": "bytes",
+          "LastModified": "Wed, 04 Aug 2027 23:12:41 GMT",
+          "ContentLength": 15,
+          "ETag": "\"3b06158ec28a8355a77027b14549d5e7\"",
+          "ContentType": "text/plain",
+          "Metadata": {}
+      }
+      <Code>AccessDenied                                          ← no signature, no access
+    watch: >-
+      Add `--debug` to any `aws s3` command and look for `CanonicalRequest`: that's the exact text your secret key
+      signs, followed by the HTTP request that goes out.
+    pitfall: >-
+      Newer AWS tools send extra checksums that older RGW versions reject, often as `XAmzContentSHA256Mismatch`.
+      The two `when_required` settings turn that off. The same change broke Glance uploads to RGW in OpenStack Epoxy.
+    lab: >-
+      Install the CLI with `sudo snap install aws-cli --classic` and run the example as your `learner` user. Then
+      make it fail three ways (wrong secret, no signature, someone else's bucket) and write down each error code.
+      Finally, look at the same bucket from the Ceph side with `radosgw-admin bucket list` and `radosgw-admin bucket
+      stats`.
+    checks:
+    - q: Is `notes/2027/` a folder?
+      a: No. It's the start of a key. The CLI groups keys that share a prefix so it looks like one.
+    - q: A database needs a disk and an app needs somewhere for uploads. RBD or RGW?
+      a: RBD for the database, because it needs a block device it can change in place. RGW for the uploads.
+    reading:
+    - title: 'Ceph docs: Object Gateway S3 API'
+      url: https://docs.ceph.com/en/latest/radosgw/s3/
+    - title: 'OpenMetal docs: EC2 credentials for the S3 API'
+      url: https://openmetal.io/docs/manuals/openstack-admin/access-swift-s3-api
+  - id: s3-python
+    title: S3 from Python with boto3
+    core: >-
+      boto3 turns S3 calls into Python methods that return dicts. Three things need care: big files go up in parts,
+      lists come back in pages, and a presigned URL shares one object without sharing your keys.
+    visual: |
+      sequenceDiagram
+        participant Y as your script
+        participant T as teammate
+        participant R as RGW
+        Y->>Y: sign a URL with your secret key
+        Y->>T: send the link
+        T->>R: GET the link, no keys needed
+        R->>R: signature good? still in time?
+        R-->>T: the file, or 403 once it expires
+    how:
+    - >-
+      Each client method is one HTTP request: `head_object` asks for size and metadata, `get_object` streams the
+      bytes.
+    - >-
+      `upload_file` splits anything over the threshold into parts, sends them in parallel, retries only the ones
+      that fail, and joins them at the end.
+    - >-
+      A list call returns at most 1,000 keys. A paginator keeps asking for the next page until there isn't one.
+    - >-
+      A presigned URL is made on your machine with no call to RGW. Anyone holding it can do that one action until
+      it expires, so keep the time short.
+    - >-
+      Failures arrive as `ClientError`. Read the code inside it (`404`, `AccessDenied`) and decide what to do about
+      each one.
+    example:
+      lang: python
+      code: |
+        import boto3
+        from boto3.s3.transfer import TransferConfig
+        from botocore.exceptions import ClientError
+
+        MB = 1024 * 1024
+        BUCKET = "ramon-lab"
+        s3 = boto3.Session(profile_name="lab").client("s3")     # endpoint and keys come from the profile
+
+        big = TransferConfig(multipart_threshold=16 * MB, multipart_chunksize=16 * MB)
+        s3.upload_file("db.tar.gz", BUCKET, "backups/db.tar.gz", Config=big)
+        head = s3.head_object(Bucket=BUCKET, Key="backups/db.tar.gz")
+        print(f"uploaded {head['ContentLength'] // MB} MB, ETag {head['ETag']}")
+
+        one = s3.list_objects_v2(Bucket=BUCKET, Prefix="logs/")
+        pages = s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix="logs/")
+        print("one call:", len(one["Contents"]))
+        print("all pages:", sum(len(page.get("Contents", [])) for page in pages))
+
+        url = s3.generate_presigned_url(
+            "get_object", Params={"Bucket": BUCKET, "Key": "backups/db.tar.gz"}, ExpiresIn=600)
+        print(url.split("?")[0], "+ signature, good for 10 minutes")
+
+        try:
+            s3.head_object(Bucket=BUCKET, Key="backups/missing.tar.gz")
+        except ClientError as e:
+            print("missing file:", e.response["Error"]["Code"])
+    output: |
+      uploaded 40 MB, ETag "5b34287accc7f29a3cd935a92ac20cd4-3"     ← the -3 means it went up in 3 parts
+      one call: 1000                                                ← looks complete, and isn't
+      all pages: 1500
+      https://rgw.lab:8080/ramon-lab/backups/db.tar.gz + signature, good for 10 minutes
+      missing file: 404
+    step: |
+      # What a paginator does for you, with 7 keys and pages of 3
+      keys = ["log-1", "log-2", "log-3", "log-4", "log-5", "log-6", "log-7"]
+
+      def list_page(start, limit=3):                 # the server: one page, plus where the next one starts
+          end = start + limit
+          return {"Contents": keys[start:end], "Next": end if end < len(keys) else None}
+
+      def all_keys():                                # the paginator: ask until there's no next page
+          start = 0
+          while start is not None:
+              page = list_page(start)
+              for key in page["Contents"]:
+                  yield key
+              start = page["Next"]
+
+      print("one call:", list_page(0)["Contents"])
+      print("all pages:", list(all_keys()))
+    watch: >-
+      Add `boto3.set_stream_logger("botocore.endpoint")` at the top and run it again. You'll see every HTTP request:
+      the parts going up, then one request per page.
+    pitfall: >-
+      Using `list_objects_v2` by itself. It works in every test and quietly misses files once a bucket passes 1,000
+      keys.
+    lab: >-
+      Make test data first: a 40 MB file (`head -c 40M /dev/urandom > db.tar.gz`) and 1,500 tiny objects under `logs/`.
+      Run the example, then add an `s3` command to omtools with `put`, `ls` and `share --minutes`. Give each function
+      the client as an argument, so you can test it with moto's `mock_aws` and never touch the real RGW.
+    checks:
+    - q: You shared a presigned URL by mistake. How do you cut it off early?
+      a: Delete or move the object, or delete the key pair that signed it. The URL itself can't be recalled.
+    - q: Why do big uploads go in parts?
+      a: Parts run in parallel, and when one fails only that part is sent again.
+    reading:
+    - title: 'boto3 docs: Uploading files'
+      url: https://docs.aws.amazon.com/boto3/latest/guide/s3-uploading-files.html
+    - title: 'boto3 docs: Presigned URLs'
+      url: https://docs.aws.amazon.com/boto3/latest/guide/s3-presigned-urls.html
+  - id: s3-backup
+    title: 'Project: Backups to S3'
+    core: >-
+      A backup only counts once you've restored it. This tool uploads a file, reads it back, and compares the two.
+      The bucket keeps old versions, cleans up after itself, and refuses early deletes.
+    visual: |
+      flowchart LR
+        F["file"] --> H["sha256"] --> B["versioned bucket<br>job/date/name"]
+        B -->|"read back, hash again"| V["restore OK?"]
+        B -->|"after 30 days"| L["lifecycle<br>cleans up"]
+        X["early delete"] -.->|"denied by policy"| B
+    how:
+    - >-
+      Set the bucket up once: versioning on, a lifecycle rule for cleanup, and a policy that denies permanent deletes.
+    - >-
+      With versioning, a delete only adds a marker that hides the object. The old version is still there, so you
+      restore it by copying that version back on top.
+    - >-
+      The lifecycle rule runs inside RGW, by default between midnight and 6 AM. It hides backups after 30 days,
+      really deletes them a week later, and clears out half-finished uploads.
+    - >-
+      A bucket policy says who can do what to which resources. A Deny beats every Allow, even for the bucket's owner.
+    - >-
+      Store the file's sha256 as metadata when you upload. To verify, download it, hash it again and compare.
+    example:
+      lang: python
+      code: |
+        import hashlib
+        import json
+        import sys
+        from datetime import datetime, timezone
+        from pathlib import Path
+
+        import boto3
+
+        BUCKET = "ramon-backups"
+
+
+        def setup(s3):
+            s3.create_bucket(Bucket=BUCKET)
+            s3.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
+            s3.put_bucket_lifecycle_configuration(Bucket=BUCKET, LifecycleConfiguration={"Rules": [{
+                "ID": "cleanup", "Status": "Enabled", "Filter": {"Prefix": ""},
+                "Expiration": {"Days": 30},                                  # hide it
+                "NoncurrentVersionExpiration": {"NoncurrentDays": 7},        # then really delete it
+                "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1},
+            }]})
+            s3.put_bucket_policy(Bucket=BUCKET, Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
+                "Sid": "NoEarlyDeletes", "Effect": "Deny", "Principal": "*",
+                "Action": "s3:DeleteObjectVersion", "Resource": f"arn:aws:s3:::{BUCKET}/*",
+            }]}))
+
+
+        def backup(s3, path, job):
+            with open(path, "rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            key = f"{job}/{datetime.now(timezone.utc):%Y/%m/%d/%H%M%S}-{Path(path).name}"
+            s3.upload_file(str(path), BUCKET, key, ExtraArgs={"Metadata": {"sha256": digest}})
+            return key
+
+
+        def verify(s3, key):
+            obj, digest = s3.get_object(Bucket=BUCKET, Key=key), hashlib.sha256()
+            for chunk in obj["Body"].iter_chunks(1024 * 1024):               # 1 MB at a time, so big files fit
+                digest.update(chunk)
+            return digest.hexdigest() == obj["Metadata"]["sha256"]
+
+
+        if __name__ == "__main__":
+            s3 = boto3.Session(profile_name="lab").client("s3")
+            if sys.argv[1] == "setup":
+                setup(s3)
+            else:
+                key = backup(s3, sys.argv[2], job=sys.argv[1])
+                print(key, "restore OK" if verify(s3, key) else "RESTORE FAILED")
+    output: |
+      $ python s3_backup.py setup
+      $ python s3_backup.py kolla kolla-config.tar.gz
+      kolla/2027/08/09/231318-kolla-config.tar.gz restore OK
+
+      $ aws s3 rm s3://ramon-backups/kolla/2027/08/09/231318-kolla-config.tar.gz
+      delete: s3://ramon-backups/kolla/2027/08/09/231318-kolla-config.tar.gz
+      $ aws s3 ls s3://ramon-backups --recursive          # looks gone
+      $ aws s3api list-object-versions --bucket ramon-backups --query '[Versions[].IsLatest, DeleteMarkers[].IsLatest]'
+      [
+          [
+              false                                       ← your backup, still here
+          ],
+          [
+              true                                        ← the marker hiding it
+          ]
+      ]
+      $ aws s3api copy-object --bucket ramon-backups --key "$KEY" --copy-source "ramon-backups/$KEY?versionId=$VERSION"
+      $ aws s3 ls s3://ramon-backups --recursive          # back again
+      2027-08-09 19:20:54      48213 kolla/2027/08/09/231318-kolla-config.tar.gz
+    watch: >-
+      Run `aws s3api list-object-versions --bucket ramon-backups` after each step (upload, upload again, delete,
+      copy back) and watch the versions and markers change.
+    pitfall: >-
+      The keys that write backups can also change the policy that protects them. Anyone who steals them can undo
+      it. When that matters, use Object Lock, which RGW supports.
+    lab: >-
+      Build the tool with tests (moto again). Point it at your lab's `/etc/kolla/config` folder and a `mariadb_backup`
+      file, and run it nightly from a systemd timer. Those files hold keys and passwords, so never make this bucket
+      public. Prove three things on the real RGW: a deleted backup comes back, an early permanent delete gets AccessDenied,
+      and a restore matches the original. Keep it: you'll use it for OpenTofu state, OpenBao and etcd.
+    checks:
+    - q: '`aws s3 rm` worked, but the bucket is no smaller. Why?'
+      a: >-
+        Versioning is on, so the delete only added a marker. The space comes back when the old version expires.
+    - q: Why store a hash instead of comparing ETags?
+      a: The ETag of a multipart upload isn't the hash of the file, so it can't prove the content matches.
+    reading:
+    - title: 'Ceph docs: Bucket policies'
+      url: https://docs.ceph.com/en/latest/radosgw/bucketpolicy/
+    - title: 'Ceph docs: Bucket operations (versioning, lifecycle, Object Lock)'
+      url: https://docs.ceph.com/en/latest/radosgw/s3/bucketops/
+    project: true
+  reading_lab: >-
+    Ask for a bucket policy that lets one user write backups but never delete them. For each statement say who,
+    which actions and which resources, then find a request it doesn't cover.
+  checkpoint:
+    mustKnow:
+    - Explain buckets, keys, signing and path style
+    - Upload, list everything and share one object from Python
+    - Bring back a deleted object from a versioned bucket
+    drill: >-
+      20 minutes, no AI: make a versioned bucket, upload a file, overwrite it, delete it, then get the first version
+      back and prove it matches.
+- phase: iac
   key: iac-5
-  title: Terraform + OpenStack
+  title: OpenTofu + OpenStack
   theme: Lifecycle, networks, modules
   days:
   - id: b64
-    title: Terraform Basics
+    title: OpenTofu Basics
     core: >-
       You declare what should exist. plan shows the difference from what does; apply makes it so; state remembers
-      what Terraform manages.
+      what OpenTofu manages.
     visual: |
       flowchart LR
         C[".tf code"] --> P["plan: diff"] --> A["apply"] --> R["cloud"]
         A --> S["state"]
         S --> P
     how:
-    - You write .tf files describing resources. Terraform builds a graph of them and works out the order.
     - >-
-      `terraform init` downloads providers; `plan` shows what would be created (+), changed (~) or destroyed (-);
-      `apply` does it.
-    - State (terraform.tfstate) maps each resource in your code to a real ID in the cloud.
+      OpenTofu is the open-source fork of Terraform. The language, the `.tf` files and the providers are the same;
+      the command is `tofu`. The `terraform {}` block and the state file kept their old names.
+    - You write `.tf` files describing resources. OpenTofu builds a graph of them and works out the order.
+    - >-
+      `tofu init` downloads providers; `tofu plan` shows what would be created (+), changed (~) or destroyed (-);
+      `tofu apply` does it.
+    - State (`terraform.tfstate`) maps each resource in your code to a real ID in the cloud.
     - The openstack provider reads clouds.yaml, like the CLI.
     example:
       lang: hcl
@@ -4520,9 +4858,9 @@ weeks:
           name       = "ramon"
           public_key = file("~/.ssh/id_ed25519.pub")
         }
-        # terraform init && terraform plan && terraform apply && terraform destroy
+        # tofu init && tofu plan && tofu apply && tofu destroy
     output: |
-      Terraform will perform the following actions:
+      OpenTofu will perform the following actions:
 
         # openstack_compute_keypair_v2.ramon will be created
         + resource "openstack_compute_keypair_v2" "ramon" {
@@ -4534,32 +4872,37 @@ weeks:
         + resource "openstack_networking_secgroup_v2" "web" { ... }
 
       Plan: 2 to add, 0 to change, 0 to destroy.
-    watch: '`terraform plan` is the watch step: it shows exactly what will happen before anything does.'
+    watch: '`tofu plan` is the watch step: it shows exactly what will happen before anything does.'
     pitfall: >-
       Reading only the summary line of a plan. A ~ that's really a -/+ (replace) destroys and recreates the resource.
     lab: >-
-      Create a security group and key pair with the OpenStack provider. Read the plan, apply, then destroy.
+      Install it with `sudo snap install --classic opentofu`. Create a security group and key pair with the OpenStack
+      provider. Read the plan, apply, then destroy.
     checks:
     - q: What does plan compare?
       a: Your code against the state and the real cloud.
     - q: What does -/+ mean in a plan?
       a: 'Replace: destroy the resource and create a new one.'
+    - q: Someone asks whether you know Terraform. What do you say?
+      a: >-
+        Yes. It's the same language and workflow. The differences are the license, the registry, and extras such
+        as OpenTofu's built-in state encryption.
     reading:
-    - title: 'Terraform docs: Language Basics'
-      url: https://developer.hashicorp.com/terraform/language
-    - title: 'Terraform docs: Getting Started CLI'
-      url: https://developer.hashicorp.com/terraform/tutorials/cli/init
+    - title: 'OpenTofu docs: The language'
+      url: https://opentofu.org/docs/language/
+    - title: 'OpenTofu docs: The core workflow'
+      url: https://opentofu.org/docs/intro/core-workflow/
   - id: b65
     title: Networks and Instances
     core: >-
-      Terraform orders resources by references: a server that uses a network's ID is created after the network.
+      OpenTofu orders resources by references: a server that uses a network's ID is created after the network.
     how:
     - >-
       Referencing another resource's attribute, like openstack_networking_network_v2.app.id, creates a dependency
       automatically.
-    - Terraform creates independent resources in parallel and dependent ones in order.
+    - OpenTofu creates independent resources in parallel and dependent ones in order.
     - depends_on forces an order when there's no reference to infer it from.
-    - '`terraform graph` prints the dependency graph.'
+    - '`tofu graph` prints the dependency graph.'
     example:
       lang: hcl
       code: |
@@ -4599,19 +4942,19 @@ weeks:
       openstack_networking_router_interface_v2.app: Creation complete after 4s
       openstack_compute_instance_v2.web[0]: Creating...
       openstack_compute_instance_v2.web[1]: Creating...
-    watch: '`terraform graph | dot -Tpng > graph.png` draws the dependency graph as a picture (needs graphviz).'
+    watch: '`tofu graph | dot -Tpng > graph.png` draws the dependency graph as a picture (needs graphviz).'
     pitfall: Overusing depends_on hides the real relationships and slows plans. Prefer references.
     lab: Build a network, subnet, router and two servers with a floating IP. Watch the plan order.
     checks:
     - q: How do you force an order without a reference?
       a: depends_on.
-    - q: How does Terraform decide the order?
+    - q: How does OpenTofu decide the order?
       a: From references between resources, plus any depends_on.
     reading:
-    - title: 'Terraform OpenStack: Networking network resource'
+    - title: 'OpenStack provider docs: Networking network resource'
       url: >-
         https://registry.terraform.io/providers/terraform-provider-openstack/openstack/latest/docs/resources/networking_network_v2
-    - title: 'Terraform OpenStack: Compute instance resource'
+    - title: 'OpenStack provider docs: Compute instance resource'
       url: >-
         https://registry.terraform.io/providers/terraform-provider-openstack/openstack/latest/docs/resources/compute_instance_v2
   - id: b66
@@ -4651,7 +4994,7 @@ weeks:
       Outputs:
 
       app_network_id = "6f1c2a9e-0d4b-4c8e-9b7a-1e2f3a4b5c6d"
-    watch: '`terraform console`, then type `module.app_net`, shows the values inside the module.'
+    watch: '`tofu console`, then type `module.app_net`, shows the values inside the module.'
     pitfall: >-
       Hard-coding IDs and names inside a module makes it single-use. Anything that differs between uses should be
       a variable.
@@ -4662,13 +5005,13 @@ weeks:
     - q: How does a module hand a value back?
       a: Through an output, read as module.NAME.OUTPUT.
     reading:
-    - title: 'Terraform docs: Input Variables'
-      url: https://developer.hashicorp.com/terraform/language/values/variables
-    - title: 'Terraform docs: Output Values'
-      url: https://developer.hashicorp.com/terraform/language/values/outputs
+    - title: 'OpenTofu docs: Input variables'
+      url: https://opentofu.org/docs/language/values/variables/
+    - title: 'OpenTofu docs: Output values'
+      url: https://opentofu.org/docs/language/values/outputs/
   reading_lab: >-
-    Ask for Terraform for a 3-tier network. Map each planned resource to its code, then remove a dependency and
-    predict the error.
+    Ask for OpenTofu code for a 3-tier network. Map each planned resource to its code, then remove a dependency
+    and predict the error.
   checkpoint:
     mustKnow:
     - Explain plan, apply and state
@@ -4677,39 +5020,68 @@ weeks:
     drill: Explain every line of a plan for a change you made.
 - phase: iac
   key: iac-6
-  title: Terraform State & the Full IaC Project
-  theme: State, import, Terraform + Ansible
+  title: OpenTofu State & the Full IaC Project
+  theme: State, import, OpenTofu + Ansible
   days:
   - id: b67
-    title: State
+    title: 'State: Remote, Locked, Encrypted'
     core: >-
-      State maps your code to real resource IDs. Keep it remote and locked so two people can't apply at once.
+      State maps your code to real resource IDs, and it holds secrets. Keep it remote so it's shared, locked so
+      two people can't apply at once, and encrypted so a leaked file is useless.
     how:
-    - State is the map from code to real resources. Lose it and Terraform thinks nothing exists.
+    - State is the map from code to real resources. Lose it and OpenTofu thinks nothing exists.
     - >-
-      A remote backend keeps state shared and off your laptop. On OpenStack + Ceph, use RGW's S3 API (Terraform's
-      old swift backend was removed).
-    - Locking stops two applies at once; without it, two people can corrupt the state.
+      A remote backend keeps state shared and off your laptop. On OpenStack + Ceph, use RGW's S3 API, with a versioned
+      bucket so an overwritten state can come back.
     - >-
-      `terraform import` adopts an existing resource; `terraform state list` and `state show` inspect what's tracked.
+      `use_lockfile = true` writes a small lock file next to the state. A second apply sees it and stops, with no
+      database needed.
+    - >-
+      State encryption is built into OpenTofu (Terraform doesn't have it). It encrypts before the file leaves your
+      machine, so RGW only ever stores ciphertext.
+    - >-
+      `tofu import` adopts an existing resource; `tofu state list` and `tofu state show` inspect what's tracked.
     example:
       lang: hcl
       code: |
+        variable "state_passphrase" {
+          type      = string                          # export TF_VAR_state_passphrase=... (16+ characters)
+          sensitive = true
+        }
+
         terraform {
           backend "s3" {                               # Ceph RGW speaks the S3 API
             bucket                      = "tf-state"
             key                         = "lab/network.tfstate"
-            region                      = "RegionOne"
+            region                      = "us-east-1"
+            profile                     = "lab"        # your keys from the S3 week
             endpoints                   = { s3 = "https://rgw.lab:8080" }
+            use_lockfile                = true         # one apply at a time
             use_path_style              = true
+            skip_s3_checksum            = true         # for older RGW versions
             skip_credentials_validation = true
             skip_region_validation      = true
             skip_requesting_account_id  = true
           }
+
+          encryption {
+            key_provider "pbkdf2" "lab" {
+              passphrase = var.state_passphrase
+            }
+            method "aes_gcm" "lab" {
+              keys = key_provider.pbkdf2.lab
+            }
+            method "unencrypted" "migrate" {}
+            state {
+              method = method.aes_gcm.lab
+              fallback {
+                method = method.unencrypted.migrate    # reads your old plain state once; delete after the first apply
+              }
+            }
+          }
         }
-        # terraform init -migrate-state
-        # terraform import openstack_networking_secgroup_v2.web <existing-secgroup-id>
-        # terraform state list
+        # tofu init -migrate-state && tofu apply
+        # tofu import openstack_networking_secgroup_v2.web "$SECGROUP_ID"
     output: |
       Initializing the backend...
       Do you want to copy existing state to the new backend?
@@ -4717,25 +5089,38 @@ weeks:
       Successfully configured the backend "s3"!
       openstack_networking_secgroup_v2.web: Importing from ID "b7d3f0e2-..."...
       Import successful!
-      $ terraform state list
+      $ tofu state list
       openstack_compute_keypair_v2.ramon
       openstack_networking_secgroup_v2.web
     watch: >-
-      `terraform state show openstack_networking_secgroup_v2.web` prints everything Terraform knows about one resource.
+      Download the state file straight from the bucket before and after you turn encryption on. First you can read
+      every value in it; afterwards you can't.
     pitfall: >-
-      State files contain secrets (passwords, keys) in plain text. Never commit them; restrict who can read the
-      bucket.
-    lab: Move state to Ceph RGW's S3 API with locking, then import an existing security group.
+      Losing the passphrase means losing the state: nobody can decrypt it for you. Keep it in your password manager
+      now, and in OpenBao once you've built it. And never commit a state file, encrypted or not.
+    lab: >-
+      Make a versioned `tf-state` bucket and move your state there with locking. Prove the lock works by running
+      two applies at once: RGW has to support conditional writes for this, so test it before you trust it. Then
+      turn on encryption, and import an existing security group.
     checks:
     - q: Someone deletes a managed resource by hand. Then what?
-      a: The next plan shows Terraform recreating it.
+      a: The next plan shows OpenTofu recreating it.
     - q: Why lock state?
       a: So two applies can't run at once and corrupt it.
+    - q: Why encrypt state if the bucket is private?
+      a: >-
+        State holds passwords and keys. If the bucket or a backup leaks, an encrypted file is useless without the
+        key.
     reading:
-    - title: 'Terraform docs: State'
-      url: https://developer.hashicorp.com/terraform/language/state
-    - title: 'Terraform docs: Swift backend (OpenStack)'
-      url: https://developer.hashicorp.com/terraform/language/backend/swift
+    - title: 'OpenTofu docs: S3 backend and locking'
+      url: https://opentofu.org/docs/language/settings/backends/s3/
+    - title: 'OpenTofu docs: State and plan encryption'
+      url: https://opentofu.org/docs/language/state/encryption/
+    visual: |
+      flowchart LR
+        C[".tf code"] --> T["tofu apply"] -->|"1 · lock"| B["RGW bucket<br>encrypted state"]
+        T -->|"2 · change"| O["OpenStack"]
+        T -->|"3 · save, unlock"| B
   - id: b70
     title: 'Project: Full IaC Stack'
     core: Provision, configure and verify, all from one pull request.
@@ -4743,16 +5128,17 @@ weeks:
       flowchart LR
         PR["PR"] --> P["plan comment"] --> M["merge"] --> A["apply"] --> AN["ansible"] --> H["health check"]
     how:
-    - Terraform creates the VM and outputs its IP.
-    - An inventory is generated from `terraform output -json`, and Ansible configures the VM.
+    - OpenTofu creates the VM and outputs its IP.
+    - An inventory is generated from `tofu output -json`, and Ansible configures the VM.
     - >-
-      CI runs `terraform plan` on every pull request and posts it as a comment; apply runs only after merge to main.
+      CI installs OpenTofu with the `opentofu/setup-opentofu` action, runs `tofu plan` on every pull request and
+      posts it as a comment; apply runs only after merge to main.
     - A final health check (curl the app) decides whether the run passed.
     example:
       lang: bash
       code: |
-        terraform -chdir=infra apply -auto-approve
-        terraform -chdir=infra output -json web_ips | jq -r '.[]' > inventory/web.txt
+        tofu -chdir=infra apply -auto-approve
+        tofu -chdir=infra output -json web_ips | jq -r '.[]' > inventory/web.txt
         ansible-playbook -i inventory/web.txt site.yml
         for ip in $(cat inventory/web.txt); do
           curl -fsS --max-time 5 "http://$ip/healthz" || exit 1
@@ -4769,19 +5155,19 @@ weeks:
       `-auto-approve` outside CI-after-review applies whatever the plan happens to be. Keep it only in the post-merge
       job.
     lab: >-
-      Terraform builds a VM, Ansible configures it from Terraform's outputs, CI plans on PRs and applies on merge,
+      OpenTofu builds a VM, Ansible configures it from OpenTofu's outputs, CI plans on PRs and applies on merge,
       and a health check confirms it.
     checks:
     - q: Why plan on the PR but apply after merge?
       a: Reviewers see exactly what will change before it happens.
     reading:
-    - title: 'Terraform docs: Workflow for automation'
-      url: https://developer.hashicorp.com/terraform/tutorials/automation/github-actions
+    - title: 'setup-opentofu: the GitHub Action'
+      url: https://github.com/opentofu/setup-opentofu
     - title: 'Ansible docs: Dynamic inventory for OpenStack'
       url: https://docs.ansible.com/ansible/latest/collections/openstack/cloud/openstack_inventory.html
     project: true
   - id: practice-6
-    title: 'Practice: Terraform Module From Memory'
+    title: 'Practice: OpenTofu Module From Memory'
     core: Recalling without notes is what makes it stick.
     how:
     - Close your notes, the docs and AI. Set a 45-minute timer.
@@ -4801,8 +5187,240 @@ weeks:
     mustKnow:
     - Use remote state with locking
     - Import an existing resource
-    - Pass Terraform outputs to Ansible
+    - Pass OpenTofu outputs to Ansible
     drill: Someone changed a resource in Horizon. Show how you'd find and fix it.
+- phase: iac
+  key: openbao-1
+  title: Secrets with OpenBao
+  theme: KV, policies, machine auth, Kolla passwords
+  days:
+  - id: bao-1
+    title: OpenBao Fundamentals
+    core: >-
+      OpenBao keeps secrets in one place and hands each one only to a token whose policy allows that path. A real
+      server starts sealed: nothing can be read until enough unseal keys are entered.
+    visual: |
+      flowchart LR
+        T["token"] -->|"has"| P["policy lab-read"]
+        P -->|"read allowed"| S["secret/lab/openstack"]
+        T -.->|"denied"| X["secret/prod/..."]
+    how:
+    - >-
+      `bao server -dev` runs an in-memory, already-unsealed server for learning. Real servers keep data encrypted
+      on disk and start sealed.
+    - >-
+      KV v2 is a versioned key-value store: `bao kv put` writes a new version, `bao kv get` reads the latest, and
+      `-version=1` reads an older one.
+    - >-
+      Every request carries a token, and the token's policies list the paths it can read, write or list. Anything
+      not listed is denied.
+    - >-
+      A policy is a few lines of HCL, like `path "secret/data/lab/*" { capabilities = ["read"] }`. KV v2 paths have
+      `data/` after the mount name.
+    - >-
+      Unsealing needs several Shamir key shares (3 of 5 by default), so no single person holds the whole master
+      key.
+    example:
+      lang: bash
+      code: |
+        bao server -dev -dev-root-token-id=root &          # learning only: in memory, unsealed
+        export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=root
+        bao kv put secret/lab/openstack username=learner password=s3cret
+        bao kv get -field=password secret/lab/openstack
+        cat > lab-read.hcl <<'EOF'
+        path "secret/data/lab/*" { capabilities = ["read"] }
+        EOF
+        bao policy write lab-read lab-read.hcl
+        export BAO_TOKEN=$(bao token create -policy=lab-read -ttl=1h -field=token)
+        bao kv get -field=username secret/lab/openstack    # allowed
+        bao kv put secret/lab/openstack password=oops       # denied
+    output: |
+      == Secret Path ==
+      secret/data/lab/openstack
+      ...
+      version            1
+      s3cret
+      Success! Uploaded policy: lab-read
+      learner
+      Error writing data to secret/data/lab/openstack: Error making API request.
+      Code: 403. Errors:
+      * permission denied                   ← the read-only token can't write
+    watch: >-
+      Run `bao token lookup` after each `export BAO_TOKEN=...` to see which policies the current token has and how
+      long it has left.
+    pitfall: >-
+      Dev mode keeps everything in memory and puts a root token in your shell. Fine for learning, never for anything
+      real: stop the server and every secret is gone.
+    lab: >-
+      Install OpenBao on your laptop, run the dev server, store your lab project's password, write a read-only policy,
+      and prove that a token with it can read the secret but not change it.
+    checks:
+    - q: A token has no policy for a path. Can it read it?
+      a: No. Anything a policy doesn't allow is denied.
+    - q: Why split the unseal key into shares?
+      a: So no single person can unseal OpenBao alone; it takes several key holders.
+    - q: What does `bao kv get -version=1` return?
+      a: An older version of the secret. KV v2 keeps history.
+    reading:
+    - title: 'OpenBao docs: KV v2'
+      url: https://openbao.org/docs/secrets/kv/kv-v2/
+    - title: 'OpenBao docs: the kv command'
+      url: https://openbao.org/docs/commands/kv/
+  - id: bao-2
+    title: 'Machine Auth: AppRole and JWT'
+    core: >-
+      Scripts and pipelines shouldn't hold long-lived tokens. They log in with an identity (AppRole for scripts,
+      GitHub's OIDC token for workflows) and get a short-lived token back.
+    visual: |
+      sequenceDiagram
+        participant S as omtools or a GitHub job
+        participant B as OpenBao
+        S->>B: login (role_id + secret_id, or a GitHub JWT)
+        B-->>S: token, policy lab-read, 15 min
+        S->>B: read secret/lab/openstack
+        B-->>S: username + password
+    how:
+    - >-
+      AppRole is a login for machines: a role_id (like a username, not secret) and a secret_id (secret, short-lived).
+      Logging in returns a token.
+    - Keep token TTLs short, like 15 minutes, so a leaked token expires before it's useful.
+    - >-
+      JWT auth trusts tokens signed by an identity provider. GitHub Actions mints one per run, so the workflow stores
+      no OpenBao secret at all, like your Azure OIDC login.
+    - >-
+      Bind JWT roles to claims such as the repository and branch, so only your repo's main branch can log in.
+    - >-
+      From Python, hvac talks to OpenBao (it's the same API): log in, read the secret, and pass it to `openstack.connect()`.
+    example:
+      lang: bash
+      code: |
+        bao auth enable approle
+        bao write auth/approle/role/omtools token_policies=lab-read token_ttl=15m secret_id_ttl=24h
+        ROLE_ID=$(bao read -field=role_id auth/approle/role/omtools/role-id)
+        SECRET_ID=$(bao write -f -field=secret_id auth/approle/role/omtools/secret-id)
+        bao write auth/approle/login role_id="$ROLE_ID" secret_id="$SECRET_ID"
+    output: |
+      Success! Enabled approle auth method at: approle/
+      Success! Data written to: auth/approle/role/omtools
+      Key                     Value
+      ---                     -----
+      token                   <redacted>
+      token_duration          15m
+      token_policies          ["default" "lab-read"]
+    watch: >-
+      `bao token lookup <token>` shows the policies and the TTL counting down. Run it again a minute later and watch
+      it shrink.
+    pitfall: >-
+      Baking a secret_id into an image or a repo turns it into a permanent password. Hand it over at run time and
+      keep its TTL short.
+    lab: >-
+      Give omtools an AppRole with lab-read and change it to log in with hvac, building its OpenStack connection
+      from the secret instead of secure.yaml. Then have a workflow on your self-hosted runner log in with GitHub's
+      OIDC token (JWT auth, bound to your repo's main branch) and run `openstack server list`.
+    checks:
+    - q: 'Which AppRole value is the secret: role_id or secret_id?'
+      a: secret_id. The role_id only identifies the role, like a username.
+    - q: What does a workflow store to log in with JWT auth?
+      a: Nothing secret. GitHub issues a signed token for each run.
+    reading:
+    - title: 'OpenBao docs: AppRole auth'
+      url: https://openbao.org/docs/auth/approle/
+    - title: 'OpenBao docs: JWT/OIDC auth'
+      url: https://openbao.org/docs/auth/jwt/
+  - id: bao-3
+    title: 'Project: OpenBao on Your Lab + Kolla Passwords'
+    core: >-
+      Run OpenBao the way production does, on its own VM with Raft storage, TLS and an audit log, then make it the
+      home of your Kolla passwords.
+    visual: |
+      flowchart LR
+        TF["OpenTofu VM"] --> AN["Ansible: package, TLS, config"] --> B["OpenBao<br>Raft + TLS + audit log"]
+        K["passwords.yml"] -->|"kolla-writepwd"| B
+        B -->|"kolla-readpwd"| C["a copy → diff"]
+        B --> O["omtools (AppRole)"]
+    how:
+    - >-
+      Build it: OpenTofu makes a small VM in learning-lab, and Ansible installs the OpenBao package, a TLS certificate
+      and this config.
+    - >-
+      Initialize once: `bao operator init` prints 5 unseal key shares and a root token. Store them apart, then unseal
+      with any 3.
+    - >-
+      Harden it: turn on a file audit log, create a scoped admin policy and token, then revoke the root token.
+    - >-
+      Kolla: enable KV v2 at `kv/`, store passwords.yml with kolla-writepwd, read it back into a copy with kolla-readpwd,
+      and diff the two.
+    - >-
+      A single-node Raft server is fine for a lab and teaches snapshots. OpenBao's docs suggest PostgreSQL storage
+      for newcomers running it long term.
+    example:
+      lang: hcl
+      code: |
+        # OpenBao server config
+        storage "raft" {
+          path    = "/var/lib/openbao/data"
+          node_id = "bao-1"
+        }
+
+        listener "tcp" {
+          address       = "0.0.0.0:8200"
+          tls_cert_file = "/etc/openbao/tls/bao.crt"
+          tls_key_file  = "/etc/openbao/tls/bao.key"
+        }
+
+        api_addr     = "https://bao-1.lab:8200"
+        cluster_addr = "https://bao-1.lab:8201"
+        ui           = true
+    output: |
+      $ bao operator init
+      Unseal Key 1: 8hE3...
+      ...
+      Unseal Key 5: Qm2x...
+      Initial Root Token: <redacted>
+      $ bao operator unseal        # three times, with three different keys
+      $ bao status
+      Sealed          false
+      Storage Type    raft
+      $ kolla-writepwd --passwords /etc/kolla/passwords.yml --vault-addr https://bao-1.lab:8200 \
+          --vault-token "$ADMIN_TOKEN" --vault-cacert ca.crt --vault-mount-point kv
+      $ kolla-readpwd --passwords /tmp/passwords-from-bao.yml --vault-addr https://bao-1.lab:8200 \
+          --vault-token "$ADMIN_TOKEN" --vault-cacert ca.crt --vault-mount-point kv
+      $ diff /etc/kolla/passwords.yml /tmp/passwords-from-bao.yml && echo identical
+      identical
+    watch: >-
+      In a second terminal, `sudo tail -f /var/log/openbao/audit.log | jq .request.path` shows every request as
+      it happens, including kolla-readpwd's reads.
+    pitfall: >-
+      kolla-readpwd overwrites the file you point it at. Read into a copy and diff it; never aim it at the live
+      /etc/kolla/passwords.yml until the diff is clean.
+    lab: >-
+      Build the OpenBao VM with OpenTofu and Ansible (Raft, TLS, audit log), initialize and unseal it, revoke the
+      root token, store your Kolla passwords with kolla-writepwd, read them back into a copy and diff, and point
+      omtools at it. Take a snapshot with `bao operator raft snapshot save` and send it to S3 with your backup tool.
+      Kolla's commands were written for Vault, so confirming they work against OpenBao is part of the job. Write
+      it up as a case study. Extra credit: replace the passphrase on your OpenTofu state with OpenTofu's `openbao`
+      key provider, so OpenBao's Transit engine holds the key.
+    checks:
+    - q: Why revoke the root token after setup?
+      a: >-
+        It can do anything and never expires. Use a scoped admin token, and generate a new root only in an emergency.
+    - q: The VM reboots. Can apps read secrets right away?
+      a: No. OpenBao starts sealed until enough unseal keys are entered, unless you set up auto-unseal.
+    reading:
+    - title: 'OpenBao docs: Raft storage'
+      url: https://openbao.org/docs/configuration/storage/raft/
+    - title: 'Kolla-Ansible docs: Operating Kolla (passwords)'
+      url: https://docs.openstack.org/kolla-ansible/latest/user/operating-kolla.html
+    project: true
+  reading_lab: >-
+    Ask for an Ansible role that installs OpenBao with Raft and TLS. Before running it, list every file it writes,
+    its owner and mode, and where the unseal keys would end up.
+  checkpoint:
+    mustKnow:
+    - Write a policy and prove what it allows and denies
+    - Log in a script with AppRole and a workflow with JWT
+    - Explain seal, unseal, and why the root token gets revoked
+    drill: Seal your lab OpenBao, unseal it with three keys, and show omtools failing, then recovering.
 - phase: k8s
   key: k8s-1
   title: Kubernetes for Operators
@@ -4810,6 +5428,13 @@ weeks:
   days:
   - id: dv-k8s-1
     title: Kubernetes Core
+    watch_first:
+    - title: 2.1 Anatomy of a cluster
+      url: https://camilool8.github.io/kubestronaut-learn/02-cluster/2-1-anatomy-cluster/
+    - title: 2.2 The reconciliation loop
+      url: https://camilool8.github.io/kubestronaut-learn/02-cluster/2-2-reconciliation-loop/
+    - title: 4.4 ReplicaSets and Deployments
+      url: https://camilool8.github.io/kubestronaut-learn/04-workloads/4-4-replicasets-deployments/
     core: >-
       You declare what you want, like a Deployment with 2 replicas, and controllers keep making it true. A Service
       gives the pods one stable address.
@@ -4850,7 +5475,7 @@ weeks:
         spec:
           selector: {app: web}              # must match the Pod labels
           ports: [{port: 80, targetPort: 80}]
-        # kubectl apply -f web.yaml && kubectl get pods,svc,endpoints
+        # kubectl apply -f web.yaml && kubectl get pods,svc,endpointslices
     output: |
       NAME                       READY   STATUS    RESTARTS   AGE
       pod/web-7c9d8f6b5d-4kq2x   1/1     Running   0          12s
@@ -4859,12 +5484,12 @@ weeks:
       NAME          TYPE        CLUSTER-IP     PORT(S)
       service/web   ClusterIP   10.43.18.201   80/TCP
 
-      NAME            ENDPOINTS
-      endpoints/web   10.42.0.12:80,10.42.0.13:80
+      NAME                                       ADDRESSTYPE   PORTS   ENDPOINTS
+      endpointslice.discovery.k8s.io/web-q8v2c   IPv4          80      10.42.0.12,10.42.0.13
     watch: 'Run `kubectl get pods -w` in a second terminal, then delete a pod: a new one appears within seconds.'
     pitfall: >-
       A Service whose selector doesn't match any Pod labels has no endpoints, and traffic silently goes nowhere.
-      Check kubectl get endpoints.
+      Check `kubectl get endpointslices`.
     lab: >-
       Run k3s on a lab VM, deploy a 2-replica app with a Service, delete a pod and watch it return, then debug a
       CrashLoopBackOff you cause.
@@ -4880,6 +5505,13 @@ weeks:
       url: https://kubernetes.io/docs/concepts/services-networking/service/
   - id: dv-k8s-2
     title: Storage, Ingress, Probes
+    watch_first:
+    - title: 4.3 Probes, hooks and termination
+      url: https://camilool8.github.io/kubestronaut-learn/04-workloads/4-3-probes-hooks-termination/
+    - title: 8.1 Volumes
+      url: https://camilool8.github.io/kubestronaut-learn/08-storage/8-1-volumes/
+    - title: 7.1 Ingress and Ingress controllers
+      url: https://camilool8.github.io/kubestronaut-learn/07-networking-ii/7-1-ingress-ingress-controllers/
     core: >-
       A PVC asks for storage and Cinder provides it. Ingress routes outside traffic in. Probes tell Kubernetes when
       a pod is ready, and when to restart it.
@@ -4892,8 +5524,8 @@ weeks:
       A PersistentVolumeClaim asks for storage by size and StorageClass; the Cinder CSI driver creates and attaches
       a volume.
     - >-
-      An Ingress routes HTTP from outside to Services by host and path; an ingress controller (like ingress-nginx)
-      does the work.
+      An Ingress routes HTTP from outside to Services by host and path; an ingress controller does the work. k3s
+      ships with Traefik, so it works out of the box.
     - 'Readiness probe: is this Pod ready for traffic? Failing removes it from the Service.'
     - 'Liveness probe: is it stuck? Failing restarts the container.'
     example:
@@ -4939,6 +5571,9 @@ weeks:
       url: https://kubernetes.io/docs/concepts/services-networking/ingress/
   - id: dv-k8s-3
     title: Helm
+    watch_first:
+    - title: 16.1 Helm
+      url: https://camilool8.github.io/kubestronaut-learn/16-delivery-platform-engineering/16-1-helm/
     core: >-
       A Helm chart is templated Kubernetes YAML plus a values file. Install, upgrade and rollback are one command
       each.
@@ -5012,12 +5647,1190 @@ weeks:
     - Attach a Cinder volume with a PVC
     drill: Fix three planted faults using only kubectl.
 - phase: k8s
+  key: cka-1
+  title: 'CKA I: Build, Upgrade & Secure a Cluster'
+  theme: kubeadm, upgrades, RBAC · 25% of the exam
+  days:
+  - id: cka-kubeadm
+    title: Build a Cluster with kubeadm
+    watch_first:
+    - title: 14.1 Preparing nodes
+      url: https://camilool8.github.io/kubestronaut-learn/14-operations/14-1-preparing-nodes/
+    - title: 14.2 Building a cluster with kubeadm
+      url: https://camilool8.github.io/kubestronaut-learn/14-operations/14-2-building-cluster-with-kubeadm/
+    - title: 2.7 A highly available control plane
+      url: https://camilool8.github.io/kubestronaut-learn/02-cluster/2-7-highly-available-control-plane/
+    core: >-
+      kubeadm turns plain Linux VMs into a cluster: it creates the certificates, starts the control plane as static
+      pods, and prints a join command. You put a container runtime underneath and a pod network on top.
+    visual: |
+      flowchart TB
+        subgraph CP["cp-1: control plane"]
+          E["etcd"] --- API["kube-apiserver<br>port 6443"]
+          S["scheduler"] --> API
+          C["controller-manager"] --> API
+        end
+        subgraph W["w-1 and w-2: worker nodes"]
+          K["kubelet"] --> R["containerd"] --> P["pods"]
+          N["Calico"] -->|"pod network"| P
+        end
+        K --> API
+    how:
+    - >-
+      Every node gets the same base: swap off, IP forwarding on, containerd, then kubelet, kubeadm and kubectl.
+    - >-
+      `kubeadm init` writes certificates to `/etc/kubernetes/pki` and the control plane's pod files to `/etc/kubernetes/manifests`.
+      The kubelet runs whatever is in that folder.
+    - >-
+      Three plug-in points: CRI runs containers (containerd), CNI connects pods (Calico), CSI attaches storage (Cinder).
+      Nodes stay NotReady until a CNI is installed.
+    - >-
+      On OpenStack, Neutron port security drops packets from addresses it doesn't know, pod IPs included. Calico's
+      VXLAN mode wraps pod traffic in VM-to-VM packets (UDP 4789), so Neutron only sees VM addresses.
+    - >-
+      High availability is the same thing three times: three control planes, so etcd keeps a majority, behind one
+      load-balanced address passed as `--control-plane-endpoint`. Octavia fits that job.
+    example:
+      lang: bash
+      code: |
+        # 1. On all three VMs, as root
+        K8S=v1.37                       # one minor behind the exam's version, so you can practice the upgrade
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        curl -fsSL https://pkgs.k8s.io/core:/stable:/$K8S/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/k8s.gpg
+        echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" > /etc/apt/sources.list.d/docker.list
+        echo "deb [signed-by=/etc/apt/keyrings/k8s.gpg] https://pkgs.k8s.io/core:/stable:/$K8S/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+        apt-get update && apt-get install -y containerd.io kubelet kubeadm kubectl
+        apt-mark hold kubelet kubeadm kubectl
+        containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' > /etc/containerd/config.toml
+        systemctl restart containerd
+        swapoff -a                      # also remove any swap line from /etc/fstab
+        echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/k8s.conf && sysctl --system
+
+        # 2. On cp-1 only
+        kubeadm init --pod-network-cidr=10.244.0.0/16
+        mkdir -p ~/.kube && cp /etc/kubernetes/admin.conf ~/.kube/config
+        kubectl create -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico-vxlan.yaml
+
+        # 3. On cp-1, print the join command. Then run what it prints on w-1 and w-2
+        kubeadm token create --print-join-command
+    output: |
+      Your Kubernetes control-plane has initialized successfully!
+
+      $ kubectl get nodes                                  # before Calico
+      NAME   STATUS     ROLES           AGE     VERSION
+      cp-1   NotReady   control-plane   40s     v1.37.4
+
+      $ kubectl get nodes                                  # after Calico and both joins
+      NAME   STATUS   ROLES           AGE     VERSION
+      cp-1   Ready    control-plane   6m12s   v1.37.4
+      w-1    Ready    <none>          2m3s    v1.37.4
+      w-2    Ready    <none>          1m51s   v1.37.4
+    watch: >-
+      Run `watch crictl ps` on cp-1 during `kubeadm init`: etcd, the API server, the scheduler and the controller-manager
+      start as ordinary containers.
+    pitfall: >-
+      Ubuntu's own `containerd` package may be the old 1.x series, which newer kubelets are dropping. Check `containerd
+      --version` and use 2.x (`containerd.io` from Docker's repository).
+    lab: >-
+      Check that `openstack limits show --absolute` leaves room for three VMs (2 vCPU and 4 GB each). Build them
+      with OpenTofu, turn step 1 into an Ansible role, then init, install Calico and join both nodes. Let the three
+      VMs reach each other on every port, and allow 22 and 6443 from your jumphost. Then run `kubeadm reset` on
+      all three and rebuild the cluster in under 20 minutes.
+    checks:
+    - q: A new node stays NotReady. What's the first suspect?
+      a: >-
+        The CNI. Until its pod runs on that node, `kubectl describe node` says the network plugin isn't ready.
+    - q: Why does an HA control plane use three nodes, not two?
+      a: etcd needs a majority. Three members survive losing one; two survive losing none.
+    reading:
+    - title: 'Kubernetes docs: Creating a cluster with kubeadm'
+      url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/
+    - title: 'Kubernetes docs: Highly available clusters with kubeadm'
+      url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/
+  - id: cka-lifecycle
+    title: Back Up etcd, Then Upgrade
+    watch_first:
+    - title: 14.3 etcd backup and restore
+      url: https://camilool8.github.io/kubestronaut-learn/14-operations/14-3-etcd-backup-restore/
+    - title: 14.4 Upgrading a cluster
+      url: https://camilool8.github.io/kubestronaut-learn/14-operations/14-4-upgrading-cluster/
+    core: >-
+      etcd holds every object in the cluster, so one snapshot is your undo button for all of it. With that saved,
+      upgrade one minor version at a time: control plane first, then each node, drained and put back one by one.
+    visual: |
+      flowchart LR
+        S["etcd<br>snapshot"] --> C["cp-1:<br>kubeadm upgrade apply"] --> D["drain w-1"] --> U["kubeadm upgrade node<br>new kubelet"] --> R["uncordon w-1"] --> N["repeat<br>on w-2"]
+    how:
+    - >-
+      `etcdctl` talks to a running etcd and needs its CA, certificate and key. `etcdutl` works on files: it checks
+      and restores snapshots.
+    - >-
+      `kubeadm upgrade apply` replaces the control plane. The other nodes run `kubeadm upgrade node`. The kubelet
+      is a separate package you upgrade yourself while the node is drained.
+    - >-
+      A kubelet may be older than the API server but never newer, which is why the control plane goes first.
+    - >-
+      To restore, stop the API server, restore into a new directory, and point etcd at it. Moving a file out of
+      `/etc/kubernetes/manifests` is how you stop a static pod.
+    - >-
+      After a restore, also set the new directory in the `kubeadm-config` ConfigMap (`etcd.local.dataDir`). If you
+      don't, the next upgrade points etcd back at the old data.
+    - >-
+      The CKA's topic list covers running a cluster through its lifecycle but doesn't name etcd backup. Learn it
+      anyway: on a real cluster it's what saves you.
+    example:
+      lang: bash
+      code: |
+        # Snapshot (cp-1, as root)
+        E=/etc/kubernetes/pki/etcd
+        etcdctl --endpoints=https://127.0.0.1:2379 --cacert=$E/ca.crt --cert=$E/server.crt --key=$E/server.key \
+          snapshot save /root/snap.db
+        etcdutl --write-out=table snapshot status /root/snap.db
+
+        # Upgrade cp-1
+        NEW=1.38
+        sed -i "s|:/v1.37/|:/v$NEW/|" /etc/apt/sources.list.d/kubernetes.list && apt-get update
+        apt-mark unhold kubeadm kubelet kubectl && apt-get install -y "kubeadm=$NEW.*"
+        kubeadm upgrade plan
+        kubeadm upgrade apply "$(kubeadm version -o short)"
+        kubectl drain cp-1 --ignore-daemonsets
+        apt-get install -y "kubelet=$NEW.*" "kubectl=$NEW.*" && apt-mark hold kubeadm kubelet kubectl
+        systemctl daemon-reload && systemctl restart kubelet
+        kubectl uncordon cp-1
+
+        # Restore, when you need the undo (cp-1, as root)
+        mkdir -p /root/stopped && mv /etc/kubernetes/manifests/*.yaml /root/stopped/
+        crictl ps                       # wait until the control plane containers are gone
+        etcdutl --data-dir /var/lib/etcd-restored snapshot restore /root/snap.db
+        sed -i 's|path: /var/lib/etcd$|path: /var/lib/etcd-restored|' /root/stopped/etcd.yaml
+        mv /root/stopped/*.yaml /etc/kubernetes/manifests/
+    output: |
+      Snapshot saved at /root/snap.db
+      +----------+----------+------------+------------+
+      |   HASH   | REVISION | TOTAL KEYS | TOTAL SIZE |
+      +----------+----------+------------+------------+
+      | 6c1a9e42 |    48213 |       1187 |     6.1 MB |
+      +----------+----------+------------+------------+
+      [upgrade/successful] SUCCESS! Your cluster was upgraded to "v1.38.1". Enjoy!
+      node/cp-1 cordoned
+      node/cp-1 uncordoned
+      $ kubectl get nodes
+      NAME   STATUS   ROLES           AGE   VERSION
+      cp-1   Ready    control-plane   1d    v1.38.1        ← upgraded
+      w-1    Ready    <none>          1d    v1.37.4        ← next: drain, upgrade, uncordon
+      w-2    Ready    <none>          1d    v1.37.4
+    watch: >-
+      Keep `kubectl get nodes -w` open in a second terminal: each node turns `SchedulingDisabled`, then comes back
+      with the new version.
+    pitfall: >-
+      Skipping `drain` or doing two nodes at once turns an upgrade into an outage. It's the same rule as Kolla compute
+      nodes: one at a time, and check it's healthy before the next.
+    lab: >-
+      Install etcdctl and etcdutl from the etcd release that matches your cluster. Take a snapshot, then upgrade
+      all three nodes. Now test the undo: take a fresh snapshot, create a namespace, restore, and confirm the namespace
+      is gone. Then send the snapshot to S3 with your backup tool, so it outlives the VM.
+    checks:
+    - q: Why take the snapshot before the upgrade and not after?
+      a: It's your way back. If the upgrade goes wrong, you restore the state from just before it.
+    - q: What keeps running while etcd is down?
+      a: Pods that are already running. Nothing can be created, changed or rescheduled until etcd is back.
+    reading:
+    - title: 'Kubernetes docs: Backing up and restoring etcd'
+      url: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+    - title: 'Kubernetes docs: Upgrading kubeadm clusters'
+      url: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+  - id: cka-rbac
+    title: 'RBAC: Who Can Do What'
+    watch_first:
+    - title: 12.2 Authentication
+      url: https://camilool8.github.io/kubestronaut-learn/12-security/12-2-authentication/
+    - title: 12.3 Authorization with RBAC
+      url: https://camilool8.github.io/kubestronaut-learn/12-security/12-3-authorization-rbac/
+    - title: 5.5 kubeconfig, contexts and kuberc
+      url: >-
+        https://camilool8.github.io/kubestronaut-learn/05-configuration-identity/5-5-kubeconfig-contexts-kuberc/
+    core: >-
+      A Role lists allowed actions. A RoleBinding gives that Role to someone. Nothing is allowed until a binding
+      says so, and there is no deny rule.
+    visual: |
+      flowchart LR
+        SA["ServiceAccount ci"] --> RB["RoleBinding"] --> R["Role deployer<br>get, list, watch, patch<br>deployments in apps"]
+        U["user dana"] --> CB["ClusterRoleBinding"] --> CR["ClusterRole view<br>every namespace"]
+    how:
+    - >-
+      A rule is three lists: API groups, resources, verbs. Pods are in the empty core group; Deployments are in
+      `apps`.
+    - >-
+      Role and RoleBinding work inside one namespace. ClusterRole and ClusterRoleBinding cover the whole cluster,
+      including things with no namespace, like nodes.
+    - A RoleBinding can point at a ClusterRole. You reuse one set of rules, but only in that namespace.
+    - >-
+      Users aren't objects in Kubernetes. A user is the name on a client certificate or from your OIDC provider,
+      much like a federated Keystone user. Service accounts are objects, made for pods and CI jobs.
+    - >-
+      A kubeconfig ties three things together: a cluster (address and CA), a user (credentials), and a context that
+      pairs them.
+    example:
+      lang: bash
+      code: |
+        kubectl create namespace apps
+        kubectl -n apps create serviceaccount ci
+        kubectl -n apps create role deployer --verb=get,list,watch,patch --resource=deployments.apps
+        kubectl -n apps create rolebinding ci-deployer --role=deployer --serviceaccount=apps:ci
+
+        CI=system:serviceaccount:apps:ci
+        kubectl auth can-i patch  deployments -n apps    --as=$CI
+        kubectl auth can-i delete deployments -n apps    --as=$CI
+        kubectl auth can-i patch  deployments -n default --as=$CI
+        kubectl -n apps get role deployer -o jsonpath='{.rules}{"\n"}'
+    output: |
+      namespace/apps created
+      serviceaccount/ci created
+      role.rbac.authorization.k8s.io/deployer created
+      rolebinding.rbac.authorization.k8s.io/ci-deployer created
+      yes
+      no                   ← delete isn't in the Role
+      no                   ← the Role only exists in apps
+      [{"apiGroups":["apps"],"resources":["deployments"],"verbs":["get","list","watch","patch"]}]
+    watch: >-
+      Add `-v=6` to any kubectl command to see the API request it makes. A 403 names the exact user, verb and resource
+      that were refused.
+    pitfall: >-
+      Handing out `cluster-admin` to make a 403 go away. The error already tells you the one verb and resource to
+      allow.
+    lab: >-
+      Give a `ci` service account just enough to update one Deployment. Build a kubeconfig for it with `kubectl
+      create token ci`, and prove it can't read Secrets or touch another namespace. Then create a user with a CertificateSigningRequest
+      and bind it to the built-in `view` ClusterRole.
+    checks:
+    - q: A RoleBinding points at a ClusterRole. What access does that give?
+      a: The ClusterRole's rules, but only in the RoleBinding's namespace.
+    - q: How do you test someone's access without logging in as them?
+      a: '`kubectl auth can-i VERB RESOURCE --as=USER`.'
+    reading:
+    - title: 'Kubernetes docs: Using RBAC authorization'
+      url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    - title: 'Kubernetes docs: Issue a certificate for a client'
+      url: https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/
+  reading_lab: >-
+    Ask for a ServiceAccount, Role and RoleBinding for a CI job that deploys to one namespace. Name every action
+    it allows, find anything broader than it needs, and say how you'd prove it.
+  checkpoint:
+    mustKnow:
+    - Build a cluster with kubeadm and say what each step created
+    - Take an etcd snapshot and restore it
+    - Write a Role and prove what it allows and denies
+    drill: >-
+      25 minutes, docs open, no AI: upgrade one node, and give a service account read-only access to pods in one
+      namespace. Then take an etcd snapshot, off the clock.
+- phase: k8s
+  key: cka-2
+  title: 'CKA II: Workloads, Scheduling & Storage'
+  theme: Rollouts, placement, volumes · 25% of the exam
+  days:
+  - id: cka-workloads
+    title: Config, Rollouts & Autoscaling
+    watch_first:
+    - title: 5.1 ConfigMaps
+      url: https://camilool8.github.io/kubestronaut-learn/05-configuration-identity/5-1-configmaps/
+    - title: 4.5 Deployment strategies
+      url: https://camilool8.github.io/kubestronaut-learn/04-workloads/4-5-deployment-strategies/
+    - title: 11.1 HorizontalPodAutoscaler
+      url: https://camilool8.github.io/kubestronaut-learn/11-scaling/11-1-horizontalpodautoscaler/
+    core: >-
+      A Deployment replaces pods a few at a time and keeps the old ReplicaSet, so going back is quick. ConfigMaps
+      and Secrets keep settings out of the image. An autoscaler changes the replica count for you.
+    visual: |
+      flowchart LR
+        D["Deployment"] --> N["new ReplicaSet<br>growing"]
+        D --> O["old ReplicaSet<br>shrinking"]
+        M["metrics-server"] -->|"CPU use"| H["HPA"] -->|"sets replicas"| D
+        C["ConfigMap, Secret"] -->|"env or files"| N
+    how:
+    - >-
+      Changing the pod template (image, env, mounts) starts a rollout. `maxSurge` and `maxUnavailable` set how many
+      pods change at once.
+    - >-
+      `kubectl rollout undo` scales the previous ReplicaSet back up. It's fast because it was never deleted.
+    - >-
+      ConfigMap values arrive as environment variables, read once at start, or as mounted files, which update in
+      place after a short delay.
+    - >-
+      The HPA compares average use with your target. It needs metrics-server, and a CPU request on the container,
+      because the percentage is a percentage of the request.
+    - >-
+      Generate YAML instead of typing it: add `--dry-run=client -o yaml` to a `kubectl create` command. This is
+      the biggest time-saver in the exam.
+    example:
+      lang: bash
+      code: |
+        kubectl create configmap web-conf --from-literal=MODE=lab
+        kubectl create deployment web --image=nginx:1.27 --replicas=3
+        kubectl set env deployment/web --from=configmap/web-conf
+        kubectl set resources deployment/web --requests=cpu=100m,memory=64Mi
+        kubectl rollout status deployment/web
+
+        kubectl set image deployment/web nginx=nginx:1.99      # this tag doesn't exist
+        kubectl rollout status deployment/web --timeout=30s
+        kubectl get pods -l app=web
+        kubectl rollout undo deployment/web
+
+        kubectl autoscale deployment web --cpu=50% --min=2 --max=6
+        kubectl get hpa web
+    output: |
+      deployment "web" successfully rolled out
+      deployment.apps/web image updated
+      Waiting for deployment "web" rollout to finish: 1 out of 3 new replicas have been updated...
+      error: timed out waiting for the condition
+      NAME                   READY   STATUS             RESTARTS   AGE
+      web-6d5f8c7b9d-4xk2p   1/1     Running            0          70s      ← old pods still serving
+      web-6d5f8c7b9d-9mzqt   1/1     Running            0          68s
+      web-6d5f8c7b9d-tl8wr   1/1     Running            0          66s
+      web-84c6b5df77-qp2vn   0/1     ImagePullBackOff   0          30s      ← the bad one never went Ready
+      deployment.apps/web rolled back
+      horizontalpodautoscaler.autoscaling/web autoscaled
+      NAME   REFERENCE        TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+      web    Deployment/web   cpu: 0%/50%   2         6         3          40s
+    watch: '`kubectl get rs -w` in a second terminal shows one ReplicaSet growing while the other shrinks.'
+    pitfall: >-
+      An HPA showing `<unknown>/50%` usually means the container has no CPU request, or metrics-server isn't running.
+    lab: >-
+      Install metrics-server (a kubeadm lab needs its `--kubelet-insecure-tls` flag). Break a rollout with a bad
+      image and undo it. Mount a ConfigMap as a file, change it, and see the file update without a restart. Then
+      put load on the app and watch the HPA add pods.
+    checks:
+    - q: A bad image is rolling out, but users see no errors. Why?
+      a: Old pods are only removed as new ones become Ready, and the bad ones never do.
+    - q: You changed a ConfigMap used as environment variables and nothing happened. Why?
+      a: Environment variables are read when the container starts. Run `kubectl rollout restart`.
+    reading:
+    - title: 'Kubernetes docs: ConfigMaps'
+      url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    - title: 'Kubernetes docs: HorizontalPodAutoscaler walkthrough'
+      url: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+  - id: cka-sched
+    title: Where Pods Land
+    watch_first:
+    - title: 9.1 Requests, limits and QoS classes
+      url: https://camilool8.github.io/kubestronaut-learn/09-resources/9-1-requests-limits-qos-classes/
+    - title: 10.1 How the scheduler decides
+      url: https://camilool8.github.io/kubestronaut-learn/10-scheduling/10-1-how-kube-scheduler-decides/
+    - title: 10.3 Taints and tolerations
+      url: https://camilool8.github.io/kubestronaut-learn/10-scheduling/10-3-taints-tolerations/
+    core: >-
+      The scheduler drops every node that can't run the pod, scores the ones left, and picks the best. It's Nova's
+      filters and weighers, for pods.
+    visual: |
+      flowchart LR
+        P["new pod"] --> F["filter:<br>do requests fit?<br>taints tolerated?<br>labels match?"] --> S["score<br>the rest"] --> N["best node"]
+        F -->|"no node left"| X["Pending"]
+    how:
+    - >-
+      Requests are what the scheduler reserves. Limits are what the kernel enforces: over its memory limit a container
+      is OOMKilled, over its CPU limit it's slowed down.
+    - >-
+      A taint on a node repels pods. A toleration lets a pod ignore that taint: it opens the door, it doesn't push
+      the pod through.
+    - >-
+      `nodeSelector` and node affinity pull a pod toward labeled nodes, like a host aggregate and matching flavor
+      properties in Nova.
+    - >-
+      Pod anti-affinity and topology spread keep replicas apart, like a server group with an anti-affinity policy.
+    - >-
+      A DaemonSet runs one pod on each node (Calico, node_exporter). A static pod is a file the kubelet runs by
+      itself, with no scheduler involved.
+    example:
+      lang: yaml
+      code: |
+        # kubectl label node w-2 disk=ssd
+        # kubectl taint node w-2 dedicated=cache:NoSchedule
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: cache}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: cache}}
+          template:
+            metadata: {labels: {app: cache}}
+            spec:
+              tolerations:                                    # allowed onto the tainted node
+                - {key: dedicated, operator: Equal, value: cache, effect: NoSchedule}
+              affinity:                                       # and required to go there
+                nodeAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    nodeSelectorTerms:
+                      - matchExpressions: [{key: disk, operator: In, values: [ssd]}]
+              containers:
+                - name: cache
+                  image: redis:7.4
+                  resources:
+                    requests: {cpu: 250m, memory: 128Mi}      # reserved by the scheduler
+                    limits: {memory: 256Mi}                   # enforced by the kernel
+    output: |
+      $ kubectl get pods -o wide
+      NAME                     READY   STATUS    AGE   IP            NODE
+      cache-6b8f9d7c5d-x2k4p   1/1     Running   8s    10.244.2.17   w-2
+
+      # Remove the toleration and there's nowhere left to go:
+      $ kubectl describe pod -l app=cache | tail -1
+      Warning  FailedScheduling  default-scheduler  0/3 nodes are available: 1 node(s) didn't match
+      Pod's node affinity/selector, 2 node(s) had untolerated taint(s).
+    watch: >-
+      Run `kubectl describe pod` on any Pending pod. The last event counts the nodes and says why each was ruled
+      out.
+    pitfall: A toleration alone doesn't put a pod on the tainted node. If it has to run there, add affinity too.
+    lab: >-
+      Reserve w-2 with a taint and a label, and prove nothing else lands there. Ask for more CPU than any node has
+      and read why it's Pending. Set a 20Mi memory limit and catch the OOMKilled. Make a static pod on w-1, and
+      a DaemonSet that also runs on cp-1.
+    checks:
+    - q: A pod is Pending. Where is the reason?
+      a: In the events at the bottom of `kubectl describe pod`.
+    - q: Request or limit, which one does the scheduler use?
+      a: The request. The limit only matters once the container is running.
+    reading:
+    - title: 'Kubernetes docs: Assigning pods to nodes'
+      url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    - title: 'Kubernetes docs: Taints and tolerations'
+      url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+  - id: cka-storage
+    title: Volumes, Claims & Storage Classes
+    watch_first:
+    - title: 8.2 PersistentVolumes and claims
+      url: https://camilool8.github.io/kubestronaut-learn/08-storage/8-2-persistentvolumes-claims/
+    - title: 8.3 StorageClasses
+      url: https://camilool8.github.io/kubestronaut-learn/08-storage/8-3-storageclasses-dynamic-provisioning/
+    core: >-
+      A PersistentVolume is a disk the cluster knows about. A claim is a request for one. A StorageClass creates
+      the disk on demand, so most days you only write the claim.
+    visual: |
+      flowchart LR
+        P["Pod"] --> C["PVC<br>5Gi, one node"] -->|"bound 1 to 1"| V["PV"] --> D["Cinder volume"]
+        C -->|"storageClassName"| S["StorageClass"] -->|"creates"| V
+    how:
+    - >-
+      Static: you create the PV, and a claim binds to it if the class, size and access mode fit. Dynamic: the StorageClass's
+      provisioner (Cinder CSI) creates the PV when the claim needs it.
+    - >-
+      ReadWriteOnce means one node, ReadOnlyMany and ReadWriteMany mean many nodes, ReadWriteOncePod means one pod.
+      An ordinary Cinder volume is ReadWriteOnce; sharing needs a file system like CephFS.
+    - >-
+      The reclaim policy decides what happens when the claim is deleted: Delete removes the disk, Retain keeps it.
+    - >-
+      `WaitForFirstConsumer` holds off until a pod uses the claim, so the volume is created where that pod can reach
+      it.
+    - >-
+      A claim with no `storageClassName` gets the default class. An empty string means static volumes only.
+    example:
+      lang: yaml
+      code: |
+        apiVersion: storage.k8s.io/v1
+        kind: StorageClass
+        metadata: {name: cinder-retain}
+        provisioner: cinder.csi.openstack.org
+        reclaimPolicy: Retain
+        allowVolumeExpansion: true
+        volumeBindingMode: WaitForFirstConsumer
+        ---
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata: {name: cache}
+        spec:
+          accessModes: [ReadWriteOnce]
+          storageClassName: cinder-retain
+          resources: {requests: {storage: 5Gi}}
+        ---
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: cache}
+        spec:
+          containers:
+            - name: cache
+              image: redis:7.4
+              volumeMounts: [{name: data, mountPath: /data}]
+          volumes: [{name: data, persistentVolumeClaim: {claimName: cache}}]
+    output: |
+      $ kubectl get pvc cache                       # before the pod exists
+      NAME    STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS
+      cache   Pending                                      cinder-retain
+      $ kubectl get pvc cache                       # a few seconds after the pod
+      NAME    STATUS   VOLUME          CAPACITY   ACCESS MODES   STORAGECLASS
+      cache   Bound    pvc-8a2f61c4…   5Gi        RWO            cinder-retain
+      $ kubectl delete pod/cache pvc/cache && kubectl get pv
+      NAME            CAPACITY   RECLAIM POLICY   STATUS     CLAIM
+      pvc-8a2f61c4…   5Gi        Retain           Released   default/cache      ← the data is still there
+    watch: >-
+      `kubectl get events -w` while you create the pod: WaitForFirstConsumer, then Provisioning, then ProvisioningSucceeded.
+    pitfall: >-
+      A Released volume won't bind again, even to a claim with the same name. Clear its `claimRef` or recreate the
+      PV to reuse the data.
+    lab: >-
+      Install Cinder CSI on your kubeadm cluster with Helm, as you did on k3s. Do it both ways: a static `hostPath`
+      PV with a matching claim, then a dynamic one from Cinder. Grow the claim from 5Gi to 8Gi, delete it under
+      Retain, and find the leftover with `openstack volume list`.
+    checks:
+    - q: A claim is stuck in Pending. Name two likely reasons.
+      a: No PV or StorageClass matches it, or the class waits for a pod to use the claim first.
+    - q: You delete a claim whose class uses Delete. What happens to the Cinder volume?
+      a: It's deleted too, with the data.
+    reading:
+    - title: 'Kubernetes docs: Storage classes'
+      url: https://kubernetes.io/docs/concepts/storage/storage-classes/
+    - title: 'Kubernetes docs: Configure a pod to use a PersistentVolume'
+      url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-persistent-volume-storage/
+  reading_lab: >-
+    Ask for a Deployment with node affinity, a toleration, requests, limits and a PVC. Predict which node it lands
+    on and why, then change one line so it goes Pending.
+  checkpoint:
+    mustKnow:
+    - Roll back a bad release and explain what the ReplicaSets did
+    - Read a FailedScheduling event and fix the cause
+    - Explain PV, PVC, StorageClass and reclaim policy
+    drill: >-
+      15 minutes, docs open, no AI: run a 2-replica app on one labeled node only, with a CPU request, a memory limit
+      and a 1Gi volume.
+- phase: k8s
+  key: cka-3
+  title: 'CKA III: Services, Policies & Gateways'
+  theme: DNS, NetworkPolicy, Gateway API · 20% of the exam
+  days:
+  - id: cka-net
+    title: Services & Cluster DNS
+    watch_first:
+    - title: 6.2 Services and EndpointSlices
+      url: https://camilool8.github.io/kubestronaut-learn/06-networking-i/6-2-services-endpointslices/
+    - title: '6.3 kube-proxy: iptables, nftables, IPVS, eBPF'
+      url: >-
+        https://camilool8.github.io/kubestronaut-learn/06-networking-i/6-3-kube-proxy-iptables-nftables-ipvs/
+    - title: 6.5 DNS with CoreDNS
+      url: https://camilool8.github.io/kubestronaut-learn/06-networking-i/6-5-dns-coredns/
+    core: >-
+      A Service is a name and a stable IP in front of pods that come and go. CoreDNS turns the name into the IP,
+      and kube-proxy's rules turn the IP into a pod.
+    visual: |
+      sequenceDiagram
+        participant A as client pod
+        participant D as CoreDNS
+        participant K as kube-proxy rules
+        participant P as web pod
+        A->>D: where is web.shop?
+        D-->>A: 10.96.14.7
+        A->>K: connect to 10.96.14.7:80
+        Note over K: picks a ready pod from the EndpointSlice
+        K->>P: rewritten to 10.244.1.9:80
+        P-->>A: the page
+    how:
+    - >-
+      The base rule: every pod can reach every other pod's IP directly, with no NAT. The CNI plugin makes that true.
+    - >-
+      A Service IP isn't on any interface. kube-proxy writes iptables or nftables rules that swap it for a pod IP,
+      much like Neutron's DNAT for a floating IP.
+    - >-
+      EndpointSlices hold the pod IPs that match the selector and are Ready. An empty list means no traffic.
+    - >-
+      The types stack up: ClusterIP is internal, NodePort adds a port (30000–32767) on every node, LoadBalancer
+      also asks the cloud for a load balancer (Octavia on OpenStack).
+    - >-
+      Full names are `service.namespace.svc.cluster.local`. Short names work because of the search list in the pod's
+      `/etc/resolv.conf`.
+    example:
+      lang: bash
+      code: |
+        kubectl create namespace shop
+        kubectl -n shop create deployment web --image=nginx:1.27 --replicas=2
+        kubectl -n shop expose deployment web --port=80
+        kubectl -n shop get svc web
+        kubectl -n shop get endpointslices -l kubernetes.io/service-name=web
+
+        # From a throwaway pod in another namespace
+        kubectl run t --rm -it --restart=Never --image=busybox:1.36 -- sh -c \
+          'nslookup web.shop.svc.cluster.local; wget -qO- http://web.shop | grep title; cat /etc/resolv.conf'
+    output: |
+      NAME   TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE
+      web    ClusterIP   10.96.14.7    <none>        80/TCP    3s
+      NAME        ADDRESSTYPE   PORTS   ENDPOINTS                 AGE
+      web-x7k2p   IPv4          80      10.244.1.9,10.244.2.14    3s
+      Server:    10.96.0.10
+      Name:      web.shop.svc.cluster.local
+      Address:   10.96.14.7
+      <title>Welcome to nginx!</title>
+      search default.svc.cluster.local svc.cluster.local cluster.local
+      nameserver 10.96.0.10
+    watch: >-
+      On a node, `sudo iptables-save | grep shop/web` prints the rules kube-proxy wrote, with one target per pod
+      (`sudo nft list ruleset` if your cluster uses nftables mode). Scale the Deployment and run it again.
+    pitfall: >-
+      `port` is what clients use and `targetPort` is what the container listens on. Swap them and the Service has
+      endpoints, but every connection is refused.
+    lab: >-
+      Expose an app as ClusterIP, then NodePort, and curl it from your jumphost. Break it three ways (wrong selector,
+      wrong targetPort, failing readiness probe) and note what `get endpointslices` shows each time. Then scale
+      CoreDNS to 0, see what fails and what still works, and put it back.
+    checks:
+    - q: The app answers on its pod IP but not by Service name. What do you check, in order?
+      a: DNS with nslookup from a pod, then the EndpointSlice, then port and targetPort.
+    - q: Why does `web` resolve in one namespace but not another?
+      a: The search list only adds the pod's own namespace. From elsewhere, use `web.shop`.
+    reading:
+    - title: 'Kubernetes docs: DNS for Services and pods'
+      url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    - title: 'Kubernetes docs: Debugging DNS resolution'
+      url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+  - id: cka-netpol
+    title: Network Policies
+    watch_first:
+    - title: 7.4 NetworkPolicy
+      url: https://camilool8.github.io/kubestronaut-learn/07-networking-ii/7-4-networkpolicy/
+    core: >-
+      By default every pod can talk to every pod. The first policy that selects a pod blocks everything in that
+      direction except what a policy allows. Think security groups, chosen by label.
+    visual: |
+      flowchart LR
+        W["pod app=web"] -->|"5432 allowed"| D["pod app=db"]
+        X["any other pod"] -.->|"dropped"| D
+    how:
+    - '`podSelector` picks the pods being protected. An empty one, `{}`, means every pod in the namespace.'
+    - >-
+      `policyTypes` picks the direction: Ingress, Egress or both. Anything not listed in that direction is dropped.
+    - Policies add up. There is no order and no deny rule, same as security groups.
+    - >-
+      Under `from`, two selectors in one list item mean AND. Two list items mean OR. One dash changes the meaning.
+    - >-
+      Replies are allowed automatically. The CNI plugin does the enforcing: Calico and Cilium do, plain Flannel
+      accepts the policy and ignores it.
+    example:
+      lang: yaml
+      code: |
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: default-deny, namespace: shop}
+        spec:
+          podSelector: {}                              # every pod in shop
+          policyTypes: [Ingress]
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: web-to-db, namespace: shop}
+        spec:
+          podSelector: {matchLabels: {app: db}}        # protects db
+          policyTypes: [Ingress]
+          ingress:
+            - from:
+                - podSelector: {matchLabels: {app: web}}
+                  # a namespaceSelector here, in the same item, would mean AND
+                # - namespaceSelector: ...           a new item would mean OR
+              ports: [{protocol: TCP, port: 5432}]
+        # Test it with the same command, with and without the label:
+        # kubectl -n shop run p --rm -it --restart=Never --image=busybox:1.36 --labels=app=web -- nc -zv -w 3 db 5432
+    output: |
+      # with --labels=app=web
+      db (10.96.201.4:5432) open
+      # without the label
+      nc: db (10.96.201.4:5432): Connection timed out
+    watch: Run the `nc` test twice. The only thing that changes is the label on the test pod.
+    pitfall: >-
+      A default-deny for egress with no DNS rule looks like a total outage, because names stop resolving. Allow
+      UDP and TCP 53 to kube-system.
+    lab: >-
+      Default-deny a namespace in both directions, then allow only web to db on 5432, plus DNS. Prove each allow
+      and each deny with `nc`. Then write the OpenStack security group rules that would do the same job.
+    checks:
+    - q: No policies exist. What traffic is allowed?
+      a: All of it.
+    - q: '"Timed out" or "connection refused": which one points to a policy?'
+      a: Timed out. Policies drop packets silently. Refused means you got there and nothing was listening.
+    reading:
+    - title: 'Kubernetes docs: Network policies'
+      url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    - title: 'Kubernetes docs: Declare a network policy'
+      url: https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/
+  - id: cka-gateway
+    title: Gateway API & Ingress
+    watch_first:
+    - title: 7.2 Gateway API
+      url: https://camilool8.github.io/kubestronaut-learn/07-networking-ii/7-2-gateway-api/
+    - title: 7.3 TLS with cert-manager
+      url: https://camilool8.github.io/kubestronaut-learn/07-networking-ii/7-3-tls-cert-manager/
+    core: >-
+      Both route outside HTTP to Services by host and path. Ingress is the older, simpler object. Gateway API splits
+      the job: the platform team owns the Gateway, and app teams own their HTTPRoutes.
+    visual: |
+      flowchart LR
+        U["browser<br>shop.lab"] --> G["Gateway<br>port 80"] --> R["HTTPRoute<br>host + path"]
+        R -->|"/api"| A["Service api"]
+        R -->|"90%"| W["Service web"]
+        R -->|"10%"| V["Service web-v2"]
+    how:
+    - None of these objects do anything alone. A controller watches them and configures a real proxy.
+    - >-
+      GatewayClass names the controller. Gateway opens ports and holds TLS certificates. HTTPRoute matches host
+      and path, and picks the Services.
+    - >-
+      `parentRefs` attaches a route to a Gateway. The route's `Accepted` condition tells you whether it worked.
+    - '`weight` splits traffic between Services, so a canary release is just two numbers.'
+    - >-
+      The popular ingress-nginx controller was retired in March 2026. The Ingress API itself lives on with other
+      controllers, such as Traefik, and the exam covers both APIs.
+    example:
+      lang: yaml
+      code: |
+        apiVersion: gateway.networking.k8s.io/v1
+        kind: Gateway
+        metadata: {name: lab, namespace: shop}
+        spec:
+          gatewayClassName: nginx                      # created by NGINX Gateway Fabric
+          listeners: [{name: http, port: 80, protocol: HTTP}]
+        ---
+        apiVersion: gateway.networking.k8s.io/v1
+        kind: HTTPRoute
+        metadata: {name: shop, namespace: shop}
+        spec:
+          parentRefs: [{name: lab}]
+          hostnames: [shop.lab]
+          rules:
+            - matches: [{path: {type: PathPrefix, value: /api}}]
+              backendRefs: [{name: api, port: 80}]
+            - backendRefs:                             # everything else, as a canary
+                - {name: web, port: 80, weight: 90}
+                - {name: web-v2, port: 80, weight: 10}
+        ---
+        # The older way to say the same thing, without the traffic split
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata: {name: shop, namespace: shop}
+        spec:
+          ingressClassName: traefik
+          rules:
+            - host: shop.lab
+              http:
+                paths:
+                  - {path: /api, pathType: Prefix, backend: {service: {name: api, port: {number: 80}}}}
+                  - {path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}
+    output: |
+      $ kubectl -n shop get gateway,httproute
+      NAME                                    CLASS   ADDRESS      PROGRAMMED   AGE
+      gateway.gateway.networking.k8s.io/lab   nginx   10.96.77.3   True         40s
+      NAME                                       HOSTNAMES      AGE
+      httproute.gateway.networking.k8s.io/shop   ["shop.lab"]   40s
+      $ kubectl -n shop get svc lab-nginx
+      NAME        TYPE       CLUSTER-IP   EXTERNAL-IP   PORT(S)        AGE
+      lab-nginx   NodePort   10.96.77.3   <none>        80:31437/TCP   40s
+      $ curl -s -H 'Host: shop.lab' http://10.20.1.11:31437/api
+      api v1
+    watch: >-
+      Loop the curl 20 times against `/`: about 2 of the 20 answers come from web-v2. Change the weights and run
+      it again.
+    pitfall: >-
+      Testing by IP without the `Host` header gives a 404 that looks like a broken route. The hostname has to match.
+    lab: >-
+      Install the Gateway API CRDs, then NGINX Gateway Fabric with Helm and `--set nginx.service.type=NodePort`.
+      Route two paths to two Services and split one 90/10. Then take the Ingress you made on k3s and rebuild it
+      as a Gateway and HTTPRoute with the same host and paths.
+    checks:
+    - q: What does a GatewayClass do?
+      a: It names the controller that will act on your Gateways, the way a StorageClass names a provisioner.
+    - q: The route exists but you get a 404. What do you look at?
+      a: The Host header, then the path match, then the HTTPRoute's status conditions.
+    reading:
+    - title: 'Kubernetes docs: Gateway API'
+      url: https://kubernetes.io/docs/concepts/services-networking/gateway/
+    - title: 'NGINX Gateway Fabric: Get started'
+      url: https://docs.nginx.com/nginx-gateway-fabric/get-started/
+  reading_lab: >-
+    Ask for NetworkPolicies for a 3-tier app with default-deny in both directions. List every flow each rule allows,
+    then find what still breaks.
+  checkpoint:
+    mustKnow:
+    - Follow a request from DNS name to pod
+    - Write a default-deny policy and one allow rule
+    - Route a host and path with an Ingress and with an HTTPRoute
+    drill: >-
+      15 minutes, docs open, no AI: find why a Service returns nothing, fix it, then lock its pods down so only
+      one label can reach them.
+- phase: k8s
+  key: cka-4
+  title: 'CKA IV: Extend & Troubleshoot'
+  theme: CRDs, broken nodes, broken apps · troubleshooting is 30% of the exam
+  days:
+  - id: cka-extend
+    title: Kustomize, CRDs & Operators
+    watch_first:
+    - title: 16.2 Kustomize
+      url: https://camilool8.github.io/kubestronaut-learn/16-delivery-platform-engineering/16-2-kustomize/
+    - title: 13.2 Custom resources
+      url: https://camilool8.github.io/kubestronaut-learn/13-extending/13-2-custom-resources-crds/
+    - title: 13.3 Operators
+      url: https://camilool8.github.io/kubestronaut-learn/13-extending/13-3-controllers-operators/
+    core: >-
+      A CRD teaches the API a new kind of object. An operator watches that kind and does the work. Kustomize changes
+      plain YAML per environment, with no templates.
+    visual: |
+      flowchart LR
+        Y["your object<br>kind: Certificate"] --> A["API server<br>the CRD makes it valid"] --> O["operator<br>watch, compare, act"]
+        O -->|"creates"| S["Secret with<br>the certificate"]
+        O -->|"writes status"| A
+    how:
+    - >-
+      Once a CRD is installed, `kubectl get`, `describe`, `explain` and RBAC work on the new kind like any built-in
+      one. Gateway and HTTPRoute are CRDs you already use.
+    - >-
+      A CRD by itself only stores data. The operator is an ordinary Deployment running the same loop as every Kubernetes
+      controller: watch, compare, act.
+    - >-
+      Kustomize has a `base` of plain YAML and an `overlay` per environment that lists only the differences: namespace,
+      replicas, image tag.
+    - '`kubectl diff -k` shows what an overlay would change, and `kubectl apply -k` applies it.'
+    - 'A good rule: Helm to install other people''s software, Kustomize to vary your own.'
+    example:
+      lang: bash
+      code: |
+        # Kustomize: one base, one small overlay
+        mkdir -p app/base app/overlays/lab
+        kubectl create deployment web --image=nginx:1.27 --dry-run=client -o yaml > app/base/web.yaml
+        echo 'resources: [web.yaml]' > app/base/kustomization.yaml
+        cat > app/overlays/lab/kustomization.yaml <<'EOF'
+        resources: [../../base]
+        namespace: shop
+        replicas: [{name: web, count: 3}]
+        images: [{name: nginx, newTag: "1.28"}]
+        EOF
+        kubectl kustomize app/overlays/lab | grep -E 'namespace|replicas|image:'
+        kubectl apply -k app/overlays/lab
+
+        # CRDs: new kinds, same commands
+        kubectl get crd | grep gateway.networking
+        kubectl explain httproute.spec.hostnames | head -4
+    output: |2
+        namespace: shop
+        replicas: 3
+            image: nginx:1.28
+      deployment.apps/web configured
+      gatewayclasses.gateway.networking.k8s.io     2027-09-14T23:11:02Z
+      gateways.gateway.networking.k8s.io           2027-09-14T23:11:02Z
+      httproutes.gateway.networking.k8s.io         2027-09-14T23:11:02Z
+      GROUP:      gateway.networking.k8s.io
+      KIND:       HTTPRoute
+      VERSION:    v1
+    watch: >-
+      Delete a Secret that cert-manager created and run `kubectl get secret -w`: the operator puts it back within
+      seconds.
+    pitfall: >-
+      Deleting a CRD deletes every object of that kind with it. Deleting only the operator leaves the objects, with
+      nobody acting on them.
+    lab: >-
+      Give your app a base and two overlays, lab and prod. Then install cert-manager with Helm, create a self-signed
+      Issuer and a Certificate, and find the Secret it made. Delete the Secret and watch it come back.
+    checks:
+    - q: You created a custom object and nothing happened. Why?
+      a: The CRD only makes it valid. The operator that acts on it is missing or failing, so read its logs.
+    - q: How do you see what an overlay changes before applying it?
+      a: '`kubectl diff -k` on the overlay folder.'
+    reading:
+    - title: 'Kubernetes docs: Kustomize'
+      url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+    - title: 'Kubernetes docs: Operator pattern'
+      url: https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
+  - id: cka-ts-cluster
+    title: 'Fix the Cluster: Nodes & Control Plane'
+    watch_first:
+    - title: 14.7 Fixing nodes and the control plane
+      url: >-
+        https://camilool8.github.io/kubestronaut-learn/14-operations/14-7-troubleshooting-nodes-control-plane/
+    core: >-
+      Work from the outside in: does the API answer, are the nodes Ready, is the kubelet running, what do the logs
+      say. When the API is down kubectl can't help, so you drop to systemd and `crictl` on the node.
+    visual: |
+      flowchart TB
+        Q{"Does kubectl answer?"} -->|"no"| A["on cp-1:<br>systemctl status kubelet<br>crictl ps -a, crictl logs"]
+        Q -->|"yes"| N{"All nodes Ready?"}
+        N -->|"no"| K["on that node:<br>systemctl status kubelet<br>journalctl -u kubelet"]
+        N -->|"yes"| P["kubectl -n kube-system get pods"]
+    how:
+    - >-
+      The kubelet is a systemd service, and it runs nearly everything else as pods. Dead kubelet, NotReady node.
+    - >-
+      Control plane pods come from files in `/etc/kubernetes/manifests`. If one has a typo the pod may never appear,
+      and the kubelet's log says why.
+    - >-
+      `crictl ps -a` lists containers without the API, stopped ones included. `crictl logs` reads them, and the
+      same logs are in `/var/log/pods`.
+    - >-
+      Match the symptom: port 6443 refused is the API server or etcd. Pods Pending with no events is the scheduler.
+      A Deployment that never makes pods is the controller-manager.
+    - >-
+      Check the boring causes early: disk full, swap back after a reboot, containerd stopped, certificates expired
+      (`kubeadm certs check-expiration`).
+    example:
+      lang: bash
+      code: |
+        # Plant a fault on cp-1: one wrong digit in the API server's etcd address
+        cp /etc/kubernetes/manifests/kube-apiserver.yaml /root/apiserver.bak
+        sed -i 's/127.0.0.1:2379/127.0.0.1:2378/' /etc/kubernetes/manifests/kube-apiserver.yaml
+
+        # Now find it from the symptoms
+        kubectl get nodes
+        systemctl is-active kubelet
+        crictl ps -a --name kube-apiserver
+        crictl logs "$(crictl ps -a -q --name kube-apiserver | head -1)" 2>&1 | grep -o 'dial tcp.*refused' | tail -1
+
+        # Fix it and wait for the API to return
+        cp /root/apiserver.bak /etc/kubernetes/manifests/kube-apiserver.yaml
+        until kubectl get nodes; do sleep 3; done
+    output: |
+      The connection to the server 10.20.1.10:6443 was refused - did you specify the right host or port?
+      active                                                        ← the kubelet is fine
+      CONTAINER       CREATED          STATE    NAME             ATTEMPT
+      4f0c1d9a7be21   14 seconds ago   Exited   kube-apiserver   3   ← so look at what it runs
+      dial tcp 127.0.0.1:2378: connect: connection refused          ← wrong etcd port
+      NAME   STATUS   ROLES           AGE   VERSION
+      cp-1   Ready    control-plane   9d    v1.38.1
+      w-1    Ready    <none>          9d    v1.38.1
+      w-2    Ready    <none>          9d    v1.38.1
+    watch: >-
+      Leave `journalctl -u kubelet -f` open on cp-1 while you break and fix the file. The kubelet reacts within
+      seconds.
+    pitfall: >-
+      Don't leave a backup copy inside `/etc/kubernetes/manifests`. The kubelet runs every file in that folder,
+      so you'd have two API servers fighting over one port.
+    lab: >-
+      Take an etcd snapshot, then have Claude write ten break scripts for your lab cluster (stopped kubelet, bad
+      scheduler flag, wrong CA path, full disk, stopped containerd and so on), numbered, with no hints. Run one
+      at a time, never outside the lab. Fix each in under 8 minutes without AI, and log the symptom, the command
+      that found it, and the fix.
+    checks:
+    - q: A node is NotReady. What are your first two commands on it?
+      a: '`systemctl status kubelet`, then `journalctl -u kubelet`.'
+    - q: kubectl can't reach the API server. How do you read its logs?
+      a: On the control plane, `crictl ps -a` to find the container, then `crictl logs` with its ID.
+    reading:
+    - title: 'Kubernetes docs: Troubleshooting clusters'
+      url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
+    - title: 'Kubernetes docs: Debugging nodes with crictl'
+      url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
+  - id: cka-ts-apps
+    title: 'Fix the App: Pods, Services & DNS'
+    watch_first:
+    - title: 14.8 Fixing apps
+      url: https://camilool8.github.io/kubestronaut-learn/14-operations/14-8-troubleshooting-applications/
+    - title: 6.6 Debugging Service traffic
+      url: https://camilool8.github.io/kubestronaut-learn/06-networking-i/6-6-debugging-service-traffic/
+    core: >-
+      The pod's status tells you which layer failed. Read the status, then events, then logs, then test the network
+      from inside a pod.
+    visual: |
+      flowchart LR
+        P["Pending"] --> P1["describe: scheduling or PVC"]
+        I["ImagePullBackOff"] --> I1["image name, tag, login"]
+        C["CrashLoopBackOff"] --> C1["logs --previous, exit code"]
+        R["Running but no traffic"] --> R1["endpoints, ports, policy, DNS"]
+    how:
+    - >-
+      Pending: no node chosen yet. ContainerCreating: node chosen, but a volume, Secret or the network isn't ready.
+      CrashLoopBackOff: it starts, exits, and waits longer before each retry.
+    - >-
+      Exit codes: 1 is usually the app's own error, 127 is command not found, 137 is killed, often OOMKilled.
+    - '`kubectl logs --previous` reads the container that crashed, not the one that just started.'
+    - >-
+      `kubectl debug -it POD --image=busybox:1.36 --target=CONTAINER` adds a shell next to a container that has
+      none.
+    - >-
+      `kubectl top pods --sort-by=memory` shows who's busy. `kubectl get events --sort-by=.lastTimestamp` shows
+      what just happened.
+    example:
+      lang: bash
+      code: |
+        # "The shop is down." Two pods look bad and the Service is silent.
+        kubectl -n shop get pods
+        kubectl -n shop logs deploy/api --previous
+        kubectl -n shop get endpointslices -l kubernetes.io/service-name=web
+        kubectl -n shop get svc web -o jsonpath='{.spec.selector}{"\n"}'
+        kubectl -n shop get pods -l app=web --show-labels
+
+        # Fault 1: the app wants a setting nobody gave it. Fault 2: the selector has a typo.
+        kubectl -n shop set env deployment/api DB_HOST=db
+        kubectl -n shop patch svc web -p '{"spec":{"selector":{"app":"web"}}}'
+        kubectl -n shop get endpointslices -l kubernetes.io/service-name=web
+    output: |
+      NAME                   READY   STATUS             RESTARTS      AGE
+      api-5f7c9d8b6-2xk9q    0/1     CrashLoopBackOff   4 (21s ago)   2m
+      web-6d5f8c7b9d-4xk2p   1/1     Running            0             1h
+      KeyError: 'DB_HOST'                                         ← fault 1
+      NAME        ADDRESSTYPE   PORTS     ENDPOINTS   AGE
+      web-x7k2p   IPv4          <unset>   <unset>     1h          ← nobody behind the Service
+      {"app":"wbe"}                                               ← fault 2
+      NAME                   READY   STATUS    RESTARTS   AGE   LABELS
+      web-6d5f8c7b9d-4xk2p   1/1     Running   0          1h    app=web,pod-template-hash=6d5f8c7b9d
+      deployment.apps/api env updated
+      service/web patched
+      NAME        ADDRESSTYPE   PORTS   ENDPOINTS    AGE
+      web-x7k2p   IPv4          80      10.244.1.9   1h
+    watch: >-
+      `kubectl -n shop get pods -w` while you fix the setting: CrashLoopBackOff, then ContainerCreating, then Running.
+    pitfall: >-
+      Deleting a crashing pod to "restart" it throws away the evidence. Read `describe` and `logs --previous` first.
+    lab: >-
+      Ten more planted faults, this time in apps: bad image, missing ConfigMap key, wrong port, failing probe, blocked
+      by a policy, broken CoreDNS config, a claim with no class and so on. Eight minutes each, no AI. Turn your
+      log into a one-page flowchart and publish it on your site.
+    checks:
+    - q: A pod shows exit code 137. What do you check?
+      a: >-
+        Whether it was OOMKilled (`kubectl describe pod`), then its memory limit against what it really uses.
+    - q: The pod is Running, but the Service gives no answer. What's the first command?
+      a: '`kubectl get endpointslices` for that Service. Empty means a selector or readiness problem.'
+    reading:
+    - title: 'Kubernetes docs: Debug Services'
+      url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    - title: 'Kubernetes docs: Debug running pods'
+      url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+  reading_lab: >-
+    Ask for a tiny Kubernetes operator in Python with kopf that creates a ConfigMap for each custom object. Point
+    to the watch, the compare and the act, then say what happens if it crashes halfway.
+  checkpoint:
+    mustKnow:
+    - Bring back a broken control plane without kubectl
+    - Name the first command for each bad pod status
+    - Explain what a CRD does and what its operator does
+    drill: >-
+      30 minutes, docs open, no AI: four planted faults, two in the cluster and two in an app. Then install the
+      free practice simulator so it's ready for exam week. The steps are in next week's practice lesson.
+- phase: k8s
+  key: cka-5
+  title: 'CKA V: Exam Week'
+  theme: Simulator, gaps, exam
+  days:
+  - id: cka-mock-1
+    title: Simulator Round 1
+    core: The first run is a measurement, not a grade. What you miss today is tomorrow's study plan.
+    visual: |
+      flowchart LR
+        A["first pass<br>tasks you know"] --> B["flag the rest"] --> C["second pass<br>flagged tasks"] --> D["last 15 min<br>verify"]
+    how:
+    - >-
+      Your exam purchase includes two killer.sh simulator sessions. Each stays open for 36 hours once you start
+      it, and both have the same questions, so save the second one for speed.
+    - Set a two-hour timer. Allowed docs only, no AI and no notes, just like the exam.
+    - >-
+      Go through once and take every task you can finish in about six minutes. Flag the others and come back.
+    - >-
+      Every task names a host. `ssh` to it, do the work, check it, then `exit` before the next one. Shell shortcuts
+      you set up don't follow you between hosts.
+    - Afterwards, redo everything you missed while the session is still open.
+    example:
+      lang: bash
+      code: |
+        # Moves worth having in your fingers before you start
+        kubectl create deployment web --image=nginx:1.27 --dry-run=client -o yaml > web.yaml
+        kubectl create role r1 --verb=get,list --resource=pods --dry-run=client -o yaml
+        kubectl run tmp --rm -it --restart=Never --image=busybox:1.36 -- wget -qO- -T 3 http://web
+        kubectl explain networkpolicy.spec.ingress --recursive
+        kubectl config set-context --current --namespace=shop
+        kubectl get pods -A --sort-by=.spec.nodeName \
+          -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,NODE:.spec.nodeName
+    pitfall: Spending 20 minutes on one stubborn task. Every task counts, so three easy ones beat one hard one.
+    lab: >-
+      Run session 1 on the clock. Score it, then list each miss with its exam domain and the docs page that answers
+      it. If your exam isn't booked yet, book the first slot after round 2.
+    checks:
+    - q: Seven minutes in, you're stuck. What now?
+      a: Flag it, note what's left, and move on. Come back on the second pass.
+    - q: How do you know a task is finished?
+      a: You tested the result (get, describe, curl), not just applied the YAML.
+    reading:
+    - title: 'Linux Foundation: CKA exam page'
+      url: https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/
+    - title: 'Kubernetes docs: kubectl quick reference'
+      url: https://kubernetes.io/docs/reference/kubectl/quick-reference/
+    no_ai: true
+  - id: cka-weak
+    title: 'Practice: Close the Gaps'
+    core: >-
+      A practice exam shows which topics cost you points. Troubleshooting and cluster work are more than half the
+      exam, so misses there come first.
+    how:
+    - >-
+      Sort yesterday's misses by weight: troubleshooting 30%, cluster setup 25%, services and networking 20%, workloads
+      15%, storage 10%.
+    - >-
+      Start in Training mode, narrowed to your weakest domain. There's no clock, hints are allowed, and you can
+      grade one task at a time.
+    - >-
+      Then do a full run in Exam mode. Each one draws 16 tasks from a pool of 26, so it isn't the same test every
+      time. Its author made it harder than the real exam, so expect a lower score.
+    - Practice the docs too. Search, open the page, copy the example, change it.
+    pitfall: >-
+      Running the simulator on a work machine. It controls Docker directly and runs with full privileges, so keep
+      it on your own laptop or a lab VM.
+    lab: >-
+      Redo every miss from round 1, heaviest domain first, until each takes under six minutes twice in a row. Then
+      take one full simulator run.
+    reading:
+    - title: 'kubestronaut-sim: setup and exam list'
+      url: https://github.com/Camilool8/kubestronaut-sim
+    practice: true
+    example:
+      lang: bash
+      code: |
+        # Free CKA practice exams. Needs Docker, 25 GB of disk, and 12 to 16 GB of free RAM
+        git clone https://github.com/Camilool8/kubestronaut-sim.git && cd kubestronaut-sim
+        ./sim doctor                     # checks RAM, disk and Docker
+        ./sim up                         # then open http://localhost:8080 and pick the CKA exam
+        ./sim down                       # stop it; your progress is kept
+
+        # Not enough RAM? Run it on a lab VM and open it from your laptop through SSH
+        ssh -L 8080:localhost:8080 ubuntu@10.20.1.50
+    watch: >-
+      Look at the score page after a run. It lists your domains with the weakest first, so it writes tomorrow's
+      plan for you.
+  - id: cka-exam
+    title: Round 2, Then the Exam
+    core: >-
+      You know the questions now, so round 2 tests speed. If you finish with time to check your work, you're ready.
+    how:
+    - Run session 2 under the same rules, aiming to finish with 20 minutes left for checking.
+    - >-
+      Aim for 80% or better. The pass mark is 66%, and exam nerves cost a few points. Below 80%, move the exam back
+      a week and repeat yesterday.
+    - >-
+      Run the exam's system check today, on the laptop, room and network you'll use. Clear the desk and have your
+      ID ready.
+    - In the exam, check each task before you leave its host, then `exit`.
+    - Your purchase includes a second attempt, so a miss costs you time, not another fee.
+    pitfall: Cramming tonight. Sleep is worth more than one more topic.
+    lab: >-
+      Finish round 2, run the system check, and stop studying by dinner. Take the exam in the next day or two, while
+      it's all fresh.
+    checks:
+    - q: Which sites can you open during the exam?
+      a: >-
+        The Kubernetes docs and blog, the Helm docs, and the Gateway API docs. Check the current list before exam
+        day.
+    reading:
+    - title: 'Linux Foundation: CKA, CKAD and CKS FAQ'
+      url: https://docs.linuxfoundation.org/tc-docs/certification/faq-cka-ckad-cks
+    no_ai: true
+  reading_lab: >-
+    A light one. Ask for a bash script that checks a kubeadm cluster: node status, control plane pods, certificate
+    expiry and etcd health. If this lands on exam day, do it on your next study day.
+  checkpoint:
+    mustKnow:
+    - Finish the simulator in two hours with 80% or better
+    - Fix a broken node and a broken Service without notes
+    - Find any exam topic in the docs in under a minute
+    drill: >-
+      Pass the CKA. Log it under `certs` in progress.yaml, add it to your resume, and write a short post on how
+      you prepared. Never share the questions: the exam's agreement forbids it.
+- phase: k8s
   key: k8s-2
   title: GitOps, Secrets & Metrics
-  theme: Argo CD, SOPS/Vault, Prometheus
+  theme: Argo CD, OpenBao, Prometheus
   days:
   - id: dv-gitops-1
     title: GitOps with Argo CD
+    watch_first:
+    - title: 16.4 GitOps
+      url: https://camilool8.github.io/kubestronaut-learn/16-delivery-platform-engineering/16-4-gitops/
     core: Git holds the desired state. Argo CD keeps the cluster matching it and reverts manual drift.
     visual: |
       flowchart LR
@@ -5071,56 +6884,86 @@ weeks:
     - title: 'Argo CD: Core concepts'
       url: https://argo-cd.readthedocs.io/en/stable/core_concepts/
   - id: dv-secrets
-    title: Secrets
+    title: Secrets in Kubernetes with OpenBao
+    watch_first:
+    - title: 12.7 Secrets done right
+      url: https://camilool8.github.io/kubestronaut-learn/12-security/12-7-secrets-done-right/
     core: >-
-      Kubernetes Secrets are base64, not encryption. SOPS encrypts files so they can live in git; Vault hands out
-      secrets at runtime.
+      Pods log in to OpenBao with their Kubernetes service account and get only the secrets their policy allows.
+      Nothing sensitive lives in git or in a plain Kubernetes Secret.
+    visual: |
+      sequenceDiagram
+        participant P as Pod (service account omtools)
+        participant B as OpenBao
+        participant K as Kubernetes API
+        P->>B: login with its service account token
+        B->>K: is this token valid?
+        K-->>B: yes, omtools in namespace omtools
+        B-->>P: token with policy lab-read
+        P->>B: read secret/lab/openstack
     how:
     - >-
       A Kubernetes Secret is base64-encoded, which is not encryption. Anyone who can read it can decode it.
     - >-
-      SOPS encrypts the values in a YAML file (with age or a KMS key) so the file can live in git; it's decrypted
-      at deploy time.
+      The Kubernetes auth method lets a pod prove who it is with its service account token. OpenBao checks the token
+      with the Kubernetes API.
     - >-
-      Vault stores secrets centrally and hands them out at runtime, with audit logs and short-lived credentials.
-    - 'Rotation is the real test: change the password once and confirm everything picks up the new one.'
+      A role binds a service account and namespace to policies: `omtools` in namespace `omtools` gets lab-read and
+      nothing else.
+    - >-
+      The app can read the secret itself with hvac, or a helper (OpenBao Agent, External Secrets Operator) can write
+      it to a file or a Secret for the app.
+    - 'SOPS still has a place: encrypting config that has to live in git, like Helm values files.'
     example:
       lang: bash
       code: |
-        age-keygen -o ~/.config/sops/age/keys.txt                 # your private key: never in git
-        cat > .sops.yaml <<'EOF'
-        creation_rules:
-          - path_regex: secrets/.*\.yaml
-            encrypted_regex: ^(data|stringData)$
-            age: age1yourpublickeyhere
-        EOF
-        sops --encrypt --in-place secrets/openstack-creds.yaml    # values encrypted, keys readable
-        sops --decrypt secrets/openstack-creds.yaml | kubectl apply -f -
+        kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > k8s-ca.crt
+        bao auth enable kubernetes
+        bao write auth/kubernetes/config kubernetes_host="https://$K3S_API:6443" kubernetes_ca_cert=@k8s-ca.crt
+        bao write auth/kubernetes/role/omtools \
+          bound_service_account_names=omtools bound_service_account_namespaces=omtools \
+          token_policies=lab-read token_ttl=15m
+        kubectl -n omtools create serviceaccount omtools
+        kubectl create clusterrolebinding omtools-tokenreview \
+          --clusterrole=system:auth-delegator --serviceaccount=omtools:omtools   # lets OpenBao check its token
+        bao write auth/kubernetes/login role=omtools jwt="$(kubectl -n omtools create token omtools)"
     output: |
-      $ grep -A1 '^data' secrets/openstack-creds.yaml
-      data:
-          OS_PASSWORD: ENC[AES256_GCM,data:3k9Xw0q...,type:str]
-      $ kubectl get secret openstack-creds -o jsonpath='{.data.OS_PASSWORD}' | base64 -d
-      s3cret                     ← anyone who can read the Secret can do this
+      Success! Enabled kubernetes auth method at: kubernetes/
+      Success! Data written to: auth/kubernetes/config
+      Success! Data written to: auth/kubernetes/role/omtools
+      serviceaccount/omtools created
+      clusterrolebinding.rbac.authorization.k8s.io/omtools-tokenreview created
+      Key                                       Value
+      ---                                       -----
+      token                                     <redacted>
+      token_duration                            15m
+      token_policies                            ["default" "lab-read"]
+      token_meta_service_account_name           omtools
+      token_meta_service_account_namespace      omtools
     watch: >-
-      Decode a Secret with `base64 -d` once yourself: seeing it is the fastest way to remember it isn't encryption.
+      Decode a plain Kubernetes Secret with `base64 -d` once, then log in as the service account and compare: one
+      is readable by anyone with access, the other needs an identity and a policy.
     pitfall: >-
-      `kubectl create secret ... --dry-run=client -o yaml > secret.yaml` and then committing it puts the secret
-      in git in plain base64.
+      Binding a role to `*` service accounts or namespaces lets any pod in the cluster read those secrets. Name
+      them exactly.
     lab: >-
-      Encrypt your OpenStack credentials with SOPS, try the same secret in Vault, then rotate the password.
+      Make omtools' CronJob read its OpenStack credentials from your lab OpenBao with Kubernetes auth, delete the
+      plain Secret, then rotate the password in OpenBao and confirm the next run picks it up.
     checks:
     - q: Is a Kubernetes Secret encrypted?
-      a: Not by default. Base64 is encoding, not encryption.
-    - q: Is base64 encryption?
-      a: 'No. It''s encoding: anyone can reverse it.'
+      a: 'Not by default. Base64 is encoding: anyone who can read it can decode it.'
+    - q: How does OpenBao know which pod is asking?
+      a: The pod logs in with its service account token, and OpenBao verifies it with the Kubernetes API.
     reading:
     - title: 'Kubernetes docs: Secrets'
       url: https://kubernetes.io/docs/concepts/configuration/secret/
-    - title: SOPS on GitHub
-      url: https://github.com/getsops/sops
+    - title: 'OpenBao docs: Kubernetes auth'
+      url: https://openbao.org/docs/auth/kubernetes/
   - id: dv-obs-1
     title: Prometheus
+    watch_first:
+    - title: 15.2 Metrics
+      url: https://camilool8.github.io/kubestronaut-learn/15-observability/15-2-metrics/
     core: >-
       Prometheus pulls numbers from exporters on a schedule and stores them over time. PromQL queries them.
     visual: |
@@ -5170,12 +7013,12 @@ weeks:
     - title: 'Prometheus: Monitoring Linux with node exporter'
       url: https://prometheus.io/docs/guides/node-exporter/
   reading_lab: >-
-    Ask for an Argo CD app with secrets from SOPS. Trace a commit to a running pod and list every place a secret
-    could leak.
+    Ask for an Argo CD app whose pods read secrets from OpenBao. Trace a commit to a running pod and list every
+    place a secret could leak.
   checkpoint:
     mustKnow:
     - Explain GitOps sync and drift
-    - Pick Secrets, SOPS or Vault and say why
+    - Explain how a pod gets a secret from OpenBao
     - Explain how Prometheus scrapes
     drill: Change a value in git, then by hand. Show what Argo CD does each time.
 - phase: k8s
@@ -5240,6 +7083,9 @@ weeks:
       url: https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
   - id: dv-obs-3
     title: SLOs and Alert Design
+    watch_first:
+    - title: 15.5 Alerts and SLOs
+      url: https://camilool8.github.io/kubestronaut-learn/15-observability/15-5-alerts-slos-platform-kpis/
     core: >-
       An SLO is a target, like 99.9% of API calls succeeding. The error budget is what's left to fail. Alert on
       user pain, not every cause.
@@ -5288,18 +7134,18 @@ weeks:
     core: 'The centerpiece of your portfolio: almost every DevOps skill in one system.'
     visual: |
       flowchart LR
-        TF["Terraform"] --> K["k3s"] --> A["Argo CD"] --> P["Prometheus"] --> G["Grafana + alerts"]
+        TF["OpenTofu"] --> K["k3s"] --> A["Argo CD"] --> P["Prometheus"] --> G["Grafana + alerts"]
     how:
-    - Terraform builds the VMs; Ansible or cloud-init installs k3s.
+    - OpenTofu builds the VMs; Ansible or cloud-init installs k3s (your kubeadm cluster works too).
     - Argo CD runs in the cluster and deploys omtools (your Helm chart) from git.
-    - Secrets come from SOPS or Vault, never plain files in git.
+    - Secrets come from your lab OpenBao through Kubernetes auth, never plain files in git.
     - >-
       Prometheus scrapes the cluster, Ceph and OpenStack; Grafana shows it; alerts go to Slack. A diagram in the
       README ties it together.
     example:
       lang: bash
       code: |
-        terraform -chdir=infra apply                       # VMs
+        tofu -chdir=infra apply                       # VMs
         ansible-playbook -i inventory k3s.yml              # cluster
         kubectl apply -n argocd -f argocd/root-app.yaml    # Argo CD takes over from here
         git commit -am "omtools 1.3.0" && git push         # deploy = commit
@@ -5312,7 +7158,7 @@ weeks:
       Building all the parts at once. Get one path working end to end (commit → running pod), then add secrets,
       then monitoring.
     lab: >-
-      In your lab: Terraform VMs, k3s, Argo CD deploying omtools from git, secrets from SOPS or Vault, Prometheus
+      In your lab: OpenTofu VMs, k3s, Argo CD deploying omtools from git, secrets from your lab OpenBao, Prometheus
       and Grafana watching, alerts to Slack. Diagram it in the README.
     checks:
     - q: After setup, how do you deploy a new version?
@@ -5347,7 +7193,7 @@ weeks:
         K["Keystone"] --- E["Entra ID"]
         N["Neutron"] --- V["VNet + NSG"]
         C["Cinder"] --- D["Managed Disks"]
-        S["Swift"] --- B["Blob Storage"]
+        S["RGW: S3, Swift"] --- B["Blob Storage"]
     how:
     - >-
       Hierarchy: tenant (Entra ID directory) → subscriptions (billing and limits) → resource groups → resources.
@@ -5512,12 +7358,12 @@ weeks:
     drill: Teach the Keystone–Entra flow to Claude until it can't stump you.
 - phase: azure
   key: azure-2
-  title: Terraform on Azure & the Two-Cloud Inventory
+  title: OpenTofu on Azure & the Two-Cloud Inventory
   theme: One schema, two clouds
   days:
   - id: az-c-5
-    title: Terraform on Azure
-    core: 'Same Terraform workflow, different provider: azurerm instead of openstack.'
+    title: OpenTofu on Azure
+    core: 'Same OpenTofu workflow, different provider: azurerm instead of openstack.'
     how:
     - >-
       The azurerm provider uses your az login or a service principal; subscription_id is set in the provider block.
@@ -5557,22 +7403,24 @@ weeks:
       azurerm_resource_group.lab: Creation complete after 2s
       azurerm_virtual_network.app: Creation complete after 6s
       azurerm_subnet.app: Creation complete after 5s
-    watch: 'Same as OpenStack: `terraform plan` shows everything before it happens.'
+    watch: 'Same as OpenStack: `tofu plan` shows everything before it happens.'
     pitfall: >-
-      Destroying the resource group outside Terraform leaves state pointing at nothing. Always destroy through Terraform.
+      Destroying the resource group outside OpenTofu leaves state pointing at nothing. Always destroy through OpenTofu.
     lab: >-
       Build a VNet, subnet, NSG and small VM in your sandbox with the same variable names as your OpenStack code,
       then destroy it.
     checks:
-    - q: What changes between your OpenStack and Azure Terraform?
-      a: The provider and resource types. The workflow is the same.
-    - q: What changes between your OpenStack and Azure Terraform?
+    - q: What changes between your OpenStack and Azure OpenTofu?
       a: The provider and resource types. The workflow and the state handling are the same.
+    - q: Where should this code keep its state?
+      a: >-
+        Remote, locked and encrypted, same as the OpenStack code: RGW again, or an Azure storage account with the
+        azurerm backend.
     reading:
-    - title: Terraform azurerm provider docs
+    - title: azurerm provider docs
       url: https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs
-    - title: 'HashiCorp tutorials: Get started with Azure'
-      url: https://developer.hashicorp.com/terraform/tutorials/azure-get-started
+    - title: 'OpenTofu docs: azurerm backend'
+      url: https://opentofu.org/docs/language/settings/backends/azurerm/
   - id: az-c-6
     title: 'Project: Two-Cloud Inventory'
     core: One view of both clouds is the first thing anyone running hybrid asks for.
@@ -5803,7 +7651,7 @@ weeks:
     - title: 'Microsoft Learn: Connect GitHub Actions to Azure with OIDC'
       url: https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
     project: true
-  reading_lab: Ask for Terraform for both ends of an Azure–Neutron VPN. List every mismatched setting.
+  reading_lab: Ask for OpenTofu code for both ends of an Azure–Neutron VPN. List every mismatched setting.
   checkpoint:
     mustKnow:
     - List the IKE/IPsec settings that must match
@@ -6104,7 +7952,7 @@ weeks:
     pitfall: Letting the draft go to the customer unedited. You own what's sent.
     lab: >-
       Build ticket_assist: ticket text and command output in, validated triage and a customer-update draft out,
-      with mocked tests and cost logging.
+      with mocked tests and cost logging. Read the API key from OpenBao at start-up, never from a file.
     checks:
     - q: What must happen before ticket text reaches the API?
       a: Redaction of secrets and anything customer-identifying you don't need.
@@ -6189,6 +8037,9 @@ weeks:
       url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use
   - id: ai-a-2
     title: Agent Loop with Guardrails
+    watch_first:
+    - title: 20.2 Limits for an agent
+      url: https://camilool8.github.io/kubestronaut-learn/20-ai-agents-operations/20-2-guardrail-model/
     core: >-
       An agent repeats tool calls until it has an answer. Guardrails: read-only allowlist, step limit, audit log,
       and a human for anything that changes state.
@@ -6301,6 +8152,9 @@ weeks:
   days:
   - id: ai-a-4
     title: MCP Servers
+    watch_first:
+    - title: 20.1 Agents and MCP
+      url: https://camilool8.github.io/kubestronaut-learn/20-ai-agents-operations/20-1-agents-and-mcp/
     core: >-
       MCP is a standard way to give your tools to any AI client. Write the tool once, with its guardrails inside.
     how:
@@ -6407,6 +8261,10 @@ weeks:
       url: https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents
   - id: ai-a-6
     title: 'Project: Ops Copilot'
+    watch_first:
+    - title: 20.7 A read-only agent
+      url: >-
+        https://camilool8.github.io/kubestronaut-learn/20-ai-agents-operations/20-7-read-only-diagnosis-agent/
     core: A support assistant you'd trust on a live case, because you built and measured every part.
     how:
     - 'Tools: your MCP server, read-only, with validation and audit logging.'
@@ -6488,6 +8346,10 @@ weeks:
         https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
   - id: ai-p-3
     title: Prompt Injection
+    watch_first:
+    - title: 20.3 Prompt injection
+      url: >-
+        https://camilool8.github.io/kubestronaut-learn/20-ai-agents-operations/20-3-prompt-injection-through-cluster/
     core: >-
       Logs and tickets are untrusted text and can carry instructions. Your tools must be safe no matter what the
       model asks for.
@@ -6618,13 +8480,15 @@ weeks:
         1. Pre-flight   in: host   checks: nova services, ceph health, capacity   undo: n/a
         2. Drain Nova   in: host   done: 0 servers on host                        undo: re-enable service
         3. Drain Ceph   in: host   done: OSDs out, all PGs active+clean           undo: ceph osd in
-        4. Clean up     in: host   done: service, CRUSH and Terraform entries gone, report written
+        4. Clean up     in: host   done: service, CRUSH and OpenTofu entries gone, report written
         ## State file
         state/<host>.json: {"phase": 2, "servers": {"<id>": "migrated"}, "osds": {"12": "out"}}
     watch: Walk through SPEC.md out loud for one phase, as if the tool were running it.
     pitfall: >-
       Starting with code. Without a written rollback per phase, you'll find out what you can't undo in production.
-    lab: Write SPEC.md for node_decom_suite and a GitHub Project with one issue per phase.
+    lab: >-
+      Write SPEC.md for node_decom_suite and a GitHub Project with one issue per phase, including how it gets credentials:
+      an OpenBao AppRole, with every read in the audit log.
     checks:
     - q: What belongs in the spec before any code?
       a: What done looks like, and how to roll back each phase.
@@ -6808,13 +8672,13 @@ weeks:
       url: https://docs.ceph.com/en/reef/rados/operations/monitoring-osd-pg/
   - id: b75
     title: Cleanup and Report
-    core: 'Finish everywhere: Nova, Ceph CRUSH and Terraform state, then a report someone else can read.'
+    core: 'Finish everywhere: Nova, Ceph CRUSH and OpenTofu state, then a report someone else can read.'
     how:
     - 'Nova: delete the compute service record once no servers remain.'
     - 'Ceph: purge the drained OSDs and remove the host bucket from CRUSH.'
     - >-
-      Terraform: remove the host's resource (or `terraform state rm` if it's managed elsewhere), so the next plan
-      matches reality.
+      OpenTofu: remove the host's resource (or `tofu state rm` if it's managed elsewhere), so the next plan matches
+      reality.
     - 'Report: an HTML page with every phase, timings and results, readable by someone who wasn''t there.'
     example:
       lang: bash
@@ -6823,7 +8687,7 @@ weeks:
         openstack compute service delete "$svc"
         for id in $(ceph osd ls-tree stor-07); do ceph osd purge "$id" --yes-i-really-mean-it; done
         ceph osd crush remove stor-07
-        terraform -chdir=infra plan          # should show only the removal you expect
+        tofu -chdir=infra plan          # should show only the removal you expect
     output: |
       purged osd.4
       purged osd.9
@@ -6832,12 +8696,12 @@ weeks:
     watch: '`ceph osd tree` before and after shows the host disappear from the CRUSH tree.'
     pitfall: Purging OSDs before checking the cluster is clean. Purge is permanent; verify active+clean first.
     lab: >-
-      Remove the Nova service and CRUSH entries, destroy the host's Terraform resource, generate an HTML report,
+      Remove the Nova service and CRUSH entries, destroy the host's OpenTofu resource, generate an HTML report,
       and review a ticket_assist summary of it.
     checks:
-    - q: Why update Terraform too?
+    - q: Why update OpenTofu too?
       a: Otherwise the next plan tries to recreate the host.
-    - q: Why update Terraform as well?
+    - q: Why update OpenTofu as well?
       a: Otherwise the next plan tries to recreate the node.
     reading:
     - title: 'Nova API ref: Delete Compute Service'
@@ -6969,6 +8833,86 @@ weeks:
     - Resume and profile updated
     - Skills re-scored with evidence
     drill: Walk someone through your site in 10 minutes and ask what they'd want to see.
+certs:
+  checked: '2026-12-25'
+  list:
+  - id: cka
+    name: Certified Kubernetes Administrator (CKA)
+    short: CKA
+    priority: The main one
+    after: cka-5
+    cost: $445, second attempt and two simulator sessions included
+    exam: Hands-on, 2 hours at a command line. 66% to pass. Valid 2 years.
+    why: >-
+      It's the best-known Kubernetes certification, and you pass it by fixing real clusters, not by picking answers.
+      It builds directly on running OpenStack and Ceph.
+    covers: All five exam domains, across the Kubernetes and CKA weeks.
+    gap: Nothing extra. The last CKA week is the simulator and the exam.
+    steps:
+    - >-
+      Practice free with [kubestronaut-sim](https://github.com/Camilool8/kubestronaut-sim) as often as you like.
+      The exam only comes with two simulator sessions.
+    - >-
+      Buy it during a Linux Foundation sale. You have 12 months to use it, so don't buy more than a few months early.
+    - Book the date about three weeks ahead.
+    - Match the lab to the exam's Kubernetes version, which moves up a few weeks after each release.
+    url: https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/
+  - id: terraform-associate
+    name: HashiCorp Terraform Associate
+    short: Terraform Associate
+    priority: Optional
+    after: iac-6
+    weeks: 2
+    cost: $70.50, no free retake
+    exam: Multiple choice, online. Valid 2 years.
+    why: >-
+      OpenTofu has no certification of its own. This one covers the same language and workflow, under the name most
+      people search for.
+    covers: The language, plan and apply, state, modules and providers.
+    gap: HCP Terraform (HashiCorp's paid service) and Terraform-only features. A few evenings of reading.
+    steps:
+    - Skip it if the OpenTofu projects already make the point.
+    url: https://developer.hashicorp.com/certifications/infrastructure-automation
+  - id: az-104
+    name: Microsoft Azure Administrator (AZ-104)
+    short: AZ-104
+    priority: Second
+    after: capstone-3
+    weeks: 4
+    cost: $165, free yearly renewal
+    exam: 100 minutes. 700 out of 1,000 to pass. Renewed online each year.
+    why: >-
+      It backs up the hybrid work: Entra ID sign-in for OpenStack, VPNs between the two clouds, and one codebase
+      for both.
+    covers: Identity, networking, virtual machines and OpenTofu, from the Azure weeks.
+    gap: Storage accounts, App Service, backup and Azure Monitor. Two to three more weeks of study.
+    steps:
+    - Work through Microsoft Learn's free AZ-104 path for the gaps, in the same sandbox.
+    - Take Microsoft's free practice assessment, and book once you score 80% or better.
+    url: https://learn.microsoft.com/en-us/credentials/certifications/azure-administrator/
+  - id: cks
+    name: Certified Kubernetes Security Specialist (CKS)
+    short: CKS
+    priority: Later
+    after: capstone-3
+    weeks: 26
+    cost: $445, second attempt included
+    exam: Hands-on, 2 hours. You must pass the CKA first. Valid 2 years.
+    why: It joins the Kubernetes work with the security certifications already on the resume.
+    covers: RBAC, network policies, secrets with OpenBao and image scanning.
+    gap: Runtime security, supply chain, admission policies and system hardening.
+    steps:
+    - Decide after a few months of real Kubernetes work.
+    url: https://training.linuxfoundation.org/certification/certified-kubernetes-security-specialist/
+  skip:
+  - name: Azure DevOps Engineer Expert (AZ-400)
+    why: Microsoft retires it on February 1, 2027. The CI/CD projects here cover the same ground.
+  - name: KCNA and CKAD
+    why: KCNA is entry level and CKAD is aimed at app developers. The CKA covers the operations side.
+  - name: AWS Solutions Architect Associate
+    why: Only worth it for a team that runs on AWS. In that case it takes AZ-104's place.
+  - name: Another general Linux or security cert
+    why: Already covered by the ones on the resume.
 skills:
 - id: py-env
   tier: Core
@@ -7184,28 +9128,63 @@ skills:
   taught:
   - b50
   - b53
+- id: dv-s3
+  tier: DevOps
+  name: 'Object storage: S3 on Ceph RGW, boto3, backups'
+  taught:
+  - s3-basics
+  - s3-python
+  - s3-backup
 - id: dv-terraform
   tier: DevOps
-  name: Terraform modules and remote state
+  name: OpenTofu (Terraform) modules and remote state
   taught:
   - b66
   - b67
 - id: dv-k8s
   tier: DevOps
-  name: Kubernetes operations and troubleshooting
+  name: Kubernetes workloads, scheduling and storage
   taught:
   - dv-k8s-1
   - dv-k8s-2
+  - cka-workloads
+  - cka-sched
+  - cka-storage
+- id: dv-k8s-admin
+  tier: DevOps
+  name: 'Kubernetes administration: kubeadm, upgrades, etcd, RBAC'
+  taught:
+  - cka-kubeadm
+  - cka-lifecycle
+  - cka-rbac
+- id: dv-k8s-net
+  tier: DevOps
+  name: 'Kubernetes networking: Services, DNS, policies, Gateway API'
+  taught:
+  - cka-net
+  - cka-netpol
+  - cka-gateway
+- id: dv-k8s-ts
+  tier: DevOps
+  name: 'Kubernetes troubleshooting: nodes, control plane, apps'
+  taught:
+  - cka-ts-cluster
+  - cka-ts-apps
+  - cka-mock-1
 - id: dv-gitops
   tier: DevOps
-  name: Helm and GitOps with Argo CD
+  name: Helm, Kustomize and GitOps with Argo CD
   taught:
   - dv-k8s-3
+  - cka-extend
   - dv-gitops-1
 - id: dv-secrets
   tier: DevOps
-  name: Secrets management (SOPS, Vault)
+  name: Secrets management with OpenBao (and SOPS)
   taught:
+  - bao-1
+  - bao-2
+  - bao-3
   - dv-secrets
 - id: dv-obs
   tier: DevOps
@@ -7302,10 +9281,10 @@ cuts:
       was: 'Kolla in CI: Linting & Validation'
       into: 'Project: Kolla Config Manager'
     b68:
-      was: Terraform + Ansible Together
+      was: OpenTofu + Ansible Together
       into: 'Project: Full IaC Stack'
     b69:
-      was: Terraform in CI/CD
+      was: OpenTofu in CI/CD
       into: 'Project: Full IaC Stack'
     az-c-2:
       was: Azure CLI in Bash

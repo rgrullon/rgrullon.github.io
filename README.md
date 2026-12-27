@@ -1,6 +1,6 @@
 # Learning Log
 
-My public learning site: a 10-month plan toward a DevOps role (Linux + Bash → Python → intermediate Python → CI/CD + containers → Ansible, Kolla, Terraform → Kubernetes, GitOps + observability → Azure + hybrid → AI for OpenStack and Linux → capstone), studied Monday to Thursday, plus my progress, resume and projects.
+My public learning site: a year-long plan toward a DevOps role (Linux + Bash → Python → intermediate Python → CI/CD + containers → Ansible, Kolla, S3 on Ceph, OpenTofu, OpenBao → Kubernetes and the CKA, GitOps + observability → Azure + hybrid → AI for OpenStack and Linux → capstone), studied Monday to Thursday, plus my progress, resume and projects.
 
 Built with [Zensical](https://zensical.org) (from the Material for MkDocs team), entirely in a Python venv, hosted free on GitHub Pages.
 
@@ -38,15 +38,26 @@ zensical serve                            # http://localhost:8000
 
 Week keys for `checkpoints:` and `reading_labs:` are listed at the top of `progress.yaml`. Day ids are in `data/plan.yaml`. A Thursday session counts as done when its checkpoint is marked `passed: true`.
 
+## Certifications
+
+The Certifications page comes from `certs:` in `data/plan.yaml`. Each one follows the week that finishes teaching it, so its date moves with the schedule. Log yours in `data/progress.yaml`:
+
+```yaml
+certs:
+  cka: { status: booked, date: 2027-10-14 }      # studying, booked or passed
+  # after you pass: { status: passed, date: 2027-10-14, link: "https://www.credly.com/badges/..." }
+```
+
 ## How a lesson is built
 
 Every lesson is **watch it first**: you see it run before you read why. The fields in `data/plan.yaml`, in the order they appear on the page:
 
 | Field | Shown as | What it's for |
 | --- | --- | --- |
+| `watch_first` | **Watch first** | Up to three short animated lessons to see beforehand (most are from [Kubestronaut Learn](https://camilool8.github.io/kubestronaut-learn/)) |
 | `example` | **Watch it run** | A short, commented example (`lang` + `code`) |
 | `output` | **What you'll see** | What it prints when it runs (a sample from a lab) |
-| `watch` | **Watch it yourself** | How to see it happen live: `bash -x`, `--diff`, `terraform plan`, `kubectl get -w`… |
+| `watch` | **Watch it yourself** | How to see it happen live: `bash -x`, `--diff`, `tofu plan`, `kubectl get -w`… |
 | `step` | **Python Tutor** button | Self-contained Python that opens in Python Tutor to step through line by line |
 | `visual` | A diagram | Mermaid source; preview at [mermaid.live](https://mermaid.live) |
 | `core` | **What just happened** | The one idea, in a sentence or two |

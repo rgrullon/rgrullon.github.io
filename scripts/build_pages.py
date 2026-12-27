@@ -39,6 +39,7 @@ AI_MODES = {
     "pair": ("AI as pair", "You write it first, AI reviews. Keep only what you can explain."),
     "build": ("AI in the build", "Build with AI. Commit nothing you can't explain and test."),
 }
+CERT_STATUS = {"studying": "Studying", "booked": "Booked", "passed": "Passed"}
 LEVELS = ["Not yet", "Can follow it", "Can do it with docs", "Can do it from memory and teach it"]
 WEEKDAYS = ["Mon", "Tue", "Wed"]  # lessons; Thursday is the reading lab and checkpoint; Fri–Sun off
 
@@ -53,6 +54,7 @@ class Day:
     n: int  # running day number across the whole program
     title: str
     lab: str  # "Do it": the hands-on task
+    watch_first: list[dict] = field(default_factory=list)  # up to three short animated lessons to see before this one
     core: str = ""  # the one idea to understand, in a sentence or two
     visual: str = ""  # optional Mermaid diagram of that idea
     how: list[str] = field(default_factory=list)  # how it works: the mechanics, a few bullets
@@ -149,6 +151,8 @@ def validate(plan: dict, progress: dict, weeks: list[Week]) -> list[str]:
     week_keys = {w.key for w in weeks if w.n}
     skill_ids = {s["id"] for s in plan["skills"]}
     prep_ids = {t["id"] for p in plan["prep"] for t in p["tasks"]}
+    certs = (plan.get("certs") or {}).get("list") or []
+    cert_ids = {c["id"] for c in certs}
 
     if len(day_ids) != sum(len(w.days) for w in weeks):
         errors.append("plan.yaml has duplicate day ids")
@@ -159,10 +163,16 @@ def validate(plan: dict, progress: dict, weeks: list[Week]) -> list[str]:
             errors.append(f"day {d.id}: example needs lang and code")
         if len(d.reading) > 2:
             errors.append(f"day {d.id}: keep reading to 2 links")
+        if len(d.watch_first) > 3:
+            errors.append(f"day {d.id}: keep watch_first to 3 links")
     for s in plan["skills"]:
         for ref in s["taught"]:
             if ref not in day_ids and ref not in week_keys:
                 errors.append(f"skill {s['id']} points at unknown day or week '{ref}'")
+
+    for c in certs:
+        if c["after"] not in week_keys:
+            errors.append(f"cert {c['id']}: 'after' points at unknown week '{c['after']}'")
 
     def check_url(where: str, value) -> None:
         if value and not URL.match(str(value)):
@@ -198,6 +208,14 @@ def validate(plan: dict, progress: dict, weeks: list[Week]) -> list[str]:
         if (entry or {}).get("level", 0) not in (0, 1, 2, 3):
             errors.append(f"skills.{key}.level must be 0, 1, 2 or 3")
         check_url(f"skills.{key}.evidence", (entry or {}).get("evidence"))
+    for key, entry in (progress.get("certs") or {}).items():
+        if key not in cert_ids:
+            errors.append(f"certs: unknown cert id '{key}'")
+            continue
+        if (entry or {}).get("status") not in CERT_STATUS:
+            errors.append(f"certs.{key}.status must be one of: {', '.join(CERT_STATUS)}")
+        check_date(f"certs.{key}.date", (entry or {}).get("date"))
+        check_url(f"certs.{key}.link", (entry or {}).get("link"))
     for key in (progress.get("prep") or {}):
         if key not in prep_ids:
             errors.append(f"prep: unknown task id '{key}'")
@@ -423,6 +441,9 @@ def render_lesson(d: Day, w: Week, progress: dict, s) -> str:
     entry = day_entry(progress, d)
     tags = (" · Project" if d.project else "") + (" · No AI" if d.no_ai else "") + (" · Practice" if d.practice else "")
     out = [f"## {s.planned:%a} · Day {d.n} · {d.title} {{ #day-{d.n} }}\n", f"{status_badge(entry)}{tags}{when(s)}\n"]
+    if d.watch_first:
+        links = " · ".join(f"[{x['title']}]({x['url']})" for x in d.watch_first)
+        out.append(f":material-play-box-multiple-outline: **Watch first:** {links}\n")
     if d.example:
         out += watch_block(d)
     if d.visual:
@@ -481,7 +502,7 @@ def render_plan_index(plan: dict, weeks: list[Week], progress: dict, st: dict) -
                 '  A["Mon–Wed: watch it run<br>→ understand → do it → check"] --> B["Thu: read AI code<br>explain every line"]\n'
                 '  B --> C["Thu: checkpoint<br>pass before moving on"] --> D["Fri–Sun: off"]'),
         "Every lesson is **watch it first**. It opens with an example and **what you'll see** when it runs, a way "
-        "to **watch it yourself** (`bash -x`, `--diff`, `terraform plan`, `kubectl get -w`…), and for Python a "
+        "to **watch it yourself** (`bash -x`, `--diff`, `tofu plan`, `kubectl get -w`…), and for Python a "
         "**Python Tutor** link that steps through the code line by line. Then a **diagram**, **what just happened**, "
         "**how it works**, the classic mistake to **watch out** for, one **do it** lab, and **check yourself** "
         "questions with hidden answers. Outputs are samples from a lab cloud; your names and numbers will differ.\n",
@@ -575,7 +596,8 @@ def journal(weeks: list[Week], progress: dict, limit: int | None = None) -> list
 def render_home(plan: dict, weeks: list[Week], progress: dict, today: dt.date, st: dict) -> str:
     prof = progress.get("profile") or {}
     s = stats(plan, weeks, progress)
-    links = ["[Resume](resume.md)", "[Projects](projects/index.md)", "[The plan](plan/index.md)", "[Calendar feed](schedule.ics)"]
+    links = ["[Resume](resume.md)", "[Projects](projects/index.md)", "[The plan](plan/index.md)", "[Certifications](certs.md)",
+             "[Calendar feed](schedule.ics)"]
     if prof.get("github"):
         links.append(f"[GitHub]({prof['github']})")
     if prof.get("linkedin"):
@@ -653,6 +675,56 @@ def render_skills(plan: dict, weeks: list[Week], progress: dict) -> str:
     return "\n".join(out)
 
 
+def cert_when(cert: dict, weeks: list[Week], sessions: list) -> tuple[dt.date, str]:
+    """When a cert fits: the week it follows, plus any extra study weeks. Moves when the schedule moves."""
+    last = max(s.done_on or s.projected for s in sessions if s.week.key == cert["after"])
+    if not cert.get("weeks"):
+        return last, f"Week of {fmt(last - dt.timedelta(days=last.weekday()), True)}"
+    target = last + dt.timedelta(weeks=cert["weeks"])
+    return target, f"Around {target:%B %Y}"
+
+
+def cert_badge(entry: dict) -> str:
+    status, date = entry.get("status"), to_date(entry.get("date"))
+    if status not in CERT_STATUS:
+        return '<span class="ll-badge">Planned</span>'
+    css = "ll-done" if status == "passed" else "ll-doing"
+    return f'<span class="ll-badge {css}">{CERT_STATUS[status]}{" · " + fmt(date, True) if date else ""}</span>'
+
+
+def render_certs(plan: dict, weeks: list[Week], progress: dict, sessions: list) -> str:
+    """Certifications in date order, each one placed after the lessons that teach it."""
+    data = plan.get("certs") or {}
+    log = progress.get("certs") or {}
+    by_key = {w.key: w for w in weeks}
+    rows = sorted(((*cert_when(c, weeks, sessions), c) for c in data.get("list") or []), key=lambda r: r[0])
+    out = ["# Certifications\n",
+           "Each one comes after the lessons that teach it, so the studying is mostly done by then. Dates move with the "
+           "schedule. Certifications already earned are on the [resume](resume.md).\n"]
+    nodes = [f'  {c["id"].replace("-", "_")}["{c["short"]}<br>{when.removeprefix("Around ").removeprefix("Week of ")}"]' for _, when, c in rows]
+    links = " --> ".join(c["id"].replace("-", "_") for *_, c in rows)
+    out.append(mermaid("\n".join(["flowchart LR", *nodes, f"  {links}"])))
+    out += ["| When | Certification | Priority | Cost | Status |", "| --- | --- | --- | --- | --- |"]
+    for _, when, c in rows:
+        out.append(f"| {when} | [{cell(c['short'])}](#{c['id']}) | {cell(c['priority'])} | {cell(c['cost'].split(',')[0])} | {cert_badge(log.get(c['id']) or {})} |")
+    out.append("")
+    for _, when, c in rows:
+        entry, w = log.get(c["id"]) or {}, by_key[c["after"]]
+        proof = f" · [Verify →]({entry['link']})" if entry.get("link") else ""
+        out += [f"## {c['name']} {{ #{c['id']} }}\n", f"{cert_badge(entry)} · {when}, after [Week {w.n}: {w.title}]({w.path}){proof}\n",
+                f"{c['why']}\n", f"- **Exam:** {c['exam']}\n- **Cost:** {c['cost']}\n- **The plan covers:** {c['covers']}\n- **Still to study:** {c['gap']}\n"]
+        if c.get("steps"):
+            out.append("**Steps**\n\n" + "\n".join(f"- {s}" for s in c["steps"]) + "\n")
+        out.append(f"[Official page]({c['url']})\n")
+    if data.get("skip"):
+        out += ["## Skipping, and why\n", "| Certification | Reason |", "| --- | --- |"]
+        out += [f"| {cell(s['name'])} | {cell(s['why'])} |" for s in data["skip"]]
+        out.append("")
+    if data.get("checked"):
+        out.append(f"*Prices and exam details checked {fmt(to_date(data['checked']), True)}. Confirm on the official page before buying.*\n")
+    return "\n".join(out)
+
+
 def render_projects(weeks: list[Week], progress: dict) -> str:
     out = ["# Projects\n",
            "Built during the program, each with a README and tests. Case studies go in `docs/projects/` "
@@ -710,7 +782,7 @@ def render_nav(weeks: list[Week], plan: dict) -> str:
         '  { "Home" = "index.md" },',
         '  { "Resume" = "resume.md" },',
         '  { "Projects" = "projects/index.md" },',
-        '  { "Progress" = ["progress.md", { "Skills" = "skills.md" }] },',
+        '  { "Progress" = ["progress.md", { "Skills" = "skills.md" }, { "Certifications" = "certs.md" }] },',
         '  { "Plan" = [',
         '    "plan/index.md",',
         '    { "Prep (Dec–Jan)" = "plan/prep.md" },',
@@ -779,6 +851,7 @@ def main(argv: list[str] | None = None) -> int:
         DOCS / "index.md": render_home(plan, weeks, progress, today, st),
         DOCS / "progress.md": render_progress(plan, weeks, progress, sessions, st),
         DOCS / "skills.md": render_skills(plan, weeks, progress),
+        DOCS / "certs.md": render_certs(plan, weeks, progress, sessions),
         DOCS / "projects" / "index.md": render_projects(weeks, progress),
         DOCS / "plan" / "index.md": render_plan_index(plan, weeks, progress, st),
         DOCS / "plan" / "prep.md": render_prep(plan, progress),
