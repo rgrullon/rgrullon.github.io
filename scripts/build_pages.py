@@ -24,6 +24,7 @@ from pathlib import Path
 
 import yaml
 
+import dashboard  # scripts/dashboard.py: the Dashboard page and its data
 import timeline  # scripts/timeline.py: the rolling schedule and calendar feed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -277,6 +278,12 @@ def site_url() -> str | None:
     """The public URL from zensical.toml, or None while it's still the placeholder."""
     m = re.search(r'^site_url\s*=\s*"([^"]+)"', CONFIG.read_text(), re.M)
     return m.group(1) if m and "YOUR-GITHUB-USERNAME" not in m.group(1) else None
+
+
+def progress_edit_url(progress: dict) -> str | None:
+    """GitHub's edit page for progress.yaml, when the site is a github.io user site and the profile has a GitHub link."""
+    host, github = (site_url() or "").removeprefix("https://").strip("/"), (progress.get("profile") or {}).get("github")
+    return f"{github.rstrip('/')}/{host}/edit/main/data/progress.yaml" if github and host.endswith(".github.io") else None
 
 
 def indent(text: str, spaces: int = 4) -> str:
@@ -620,7 +627,7 @@ def journal(weeks: list[Week], progress: dict, limit: int | None = None) -> list
 def render_home(plan: dict, weeks: list[Week], progress: dict, today: dt.date, st: dict) -> str:
     prof = progress.get("profile") or {}
     s = stats(plan, weeks, progress)
-    links = ["[Resume](resume.md)", "[Projects](projects/index.md)", "[Security](security.md)", "[The plan](plan/index.md)",
+    links = ["[Dashboard](dashboard.md)", "[Resume](resume.md)", "[Projects](projects/index.md)", "[Security](security.md)", "[The plan](plan/index.md)",
              "[Certifications](certs.md)",
              "[Calendar feed](schedule.ics)"]
     if prof.get("github"):
@@ -836,6 +843,7 @@ def render_nav(weeks: list[Week], plan: dict) -> str:
         NAV_BEGIN,
         "nav = [",
         '  { "Home" = "index.md" },',
+        '  { "Dashboard" = "dashboard.md" },',
         '  { "Resume" = "resume.md" },',
         '  { "Projects" = "projects/index.md" },',
         '  { "Security" = "security.md" },',
@@ -896,16 +904,20 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = timeline.settings(progress)
     today = args.today or timeline.today_in(cfg["timezone"])
-    sessions = timeline.build(weeks, progress, timeline.parse_days_off(plan.get("days_off")),
-                              timeline.parse_days_off(progress.get("days_off")), today)
+    plan_off, personal_off = timeline.parse_days_off(plan.get("days_off")), timeline.parse_days_off(progress.get("days_off"))
+    sessions = timeline.build(weeks, progress, plan_off, personal_off, today)
     st = timeline.status(sessions, today)
     sess = {s.key: s for s in sessions}
     if args.check:
         print(f"✓ data OK: {sum(1 for w in weeks if w.n)} weeks, {sum(len(w.days) for w in weeks)} days. {timeline.summary_line(st)}")
         return 0
 
+    entry = lambda day: day_entry(progress, day)
     pages = {
         DOCS / "index.md": render_home(plan, weeks, progress, today, st),
+        DOCS / "dashboard.md": dashboard.page(plan, weeks, entry, stats(plan, weeks, progress), sessions, st, plan_off | personal_off, today),
+        DOCS / "dashboard.json": dashboard.data(plan, weeks, progress, entry, sess, AI_MODES,
+                                                {"lesson": learning_prompt, "checkpoint": checkpoint_prompt}, progress_edit_url(progress)),
         DOCS / "progress.md": render_progress(plan, weeks, progress, sessions, st),
         DOCS / "skills.md": render_skills(plan, weeks, progress),
         DOCS / "certs.md": render_certs(plan, weeks, progress, sessions),

@@ -9,6 +9,7 @@ extra_css = ["stylesheets/extra.css"]
 # BEGIN GENERATED NAV
 nav = [
   { "Home" = "index.md" },
+  { "Dashboard" = "dashboard.md" },
   { "Resume" = "resume.md" },
   { "Projects" = "projects/index.md" },
   { "Security" = "security.md" },

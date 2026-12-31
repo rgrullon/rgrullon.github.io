@@ -119,7 +119,8 @@ GitHub turns off scheduled workflows in public repos after 60 days with no commi
 | `docs/resume.md` | Resume | You |
 | `docs/projects/*.md` | Case studies (copy `templates/case-study.md`) | You |
 | `docs/posts/` | Posts | You |
-| `scripts/build_pages.py` | Generates Home, Progress, Skills, Security, Projects and Plan pages | Week 18 reading lab: read it and explain it |
+| `scripts/build_pages.py` | Generates Home, Dashboard, Progress, Skills, Security, Projects and Plan pages | Week 18 reading lab: read it and explain it |
+| `scripts/dashboard.py` | The Dashboard page and the data behind it | Read it with `docs/javascripts/dashboard.js`, which draws the lesson browser |
 | `scripts/timeline.py` | Planned vs moved dates, and the calendar feed | Read it alongside build_pages.py |
 | `scripts/notify.py` | Daily push and email reminder | Secrets only, no edits needed |
 | `zensical.toml` | Site config. The nav between the GENERATED markers is rewritten by the script | You, outside the markers |

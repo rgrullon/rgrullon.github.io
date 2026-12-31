@@ -1,0 +1,107 @@
+/* The Dashboard page only. Phase colours arrive as --pl (light) and --pd (dark) from scripts/dashboard.py. */
+.db, .db-activity { --empty: #e3e7eb; --line: #dfe3e8; --soft: #f4f6f8; --ink: var(--md-default-fg-color); --quiet: var(--md-default-fg-color--light); font-size: 15px; line-height: 1.5; }
+[data-md-color-scheme="slate"] :is(.db, .db-activity) { --empty: #262b33; --line: #2a3038; --soft: #14181e; }
+.db :is(.db-leg, .db-plan, .db-tabs button) { --pc: var(--pl); }
+[data-md-color-scheme="slate"] .db :is(.db-leg, .db-plan, .db-tabs button) { --pc: var(--pd); }
+.db *, .db-activity * { box-sizing: border-box; min-width: 0; }
+
+.db-top { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px 40px; align-items: end; }
+.md-typeset .db-lede { margin: 0; font-size: 17px; color: var(--quiet); max-width: 56ch; }
+.db-lede b { display: inline-block; margin-top: 10px; font-size: 15px; color: var(--ink); }
+.md-typeset .db-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.db-figures > div { border-top: 2px solid var(--ink); padding-top: 6px; }
+.md-typeset .db-figures dt { font-size: 13px; color: var(--quiet); }
+.md-typeset .db-figures dd { margin: 0; font-size: 32px; font-weight: 800; line-height: 1.15; white-space: nowrap; color: var(--ink); }
+.md-typeset .db-figures small { font-size: 14px; font-weight: 500; color: var(--quiet); }
+
+/* The route: one square per lesson */
+.db-route { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 8px; margin: 28px 0 32px; }
+.db-leg { flex-basis: 74px; min-width: 74px; }
+.db-cells { display: flex; flex-wrap: wrap; gap: 3px; padding-bottom: 7px; border-bottom: 5px solid var(--pc); }
+.db-cell { width: 13px; height: 13px; border-radius: 3px; background: var(--empty); }
+.db-cell.project { border-radius: 50%; }
+.db-cell.doing { background: linear-gradient(90deg, var(--pc) 50%, var(--empty) 50%); }
+.db-cell.done { background: var(--pc); }
+.db-cell.here { outline: 2px solid var(--ink); outline-offset: 1px; }
+.db-cell:hover { box-shadow: 0 0 0 2px var(--pc); }
+.db-leg-label { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; padding-top: 5px; font-size: 13px; }
+.db-leg-label span { color: var(--quiet); font-variant-numeric: tabular-nums; }
+
+/* Phases, weeks and lessons */
+.db-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.db-tabs button { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: var(--ink); cursor: pointer; }
+.db-tabs button:hover { border-color: var(--pc); }
+.db-tabs button[aria-pressed="true"] { border-color: var(--pc); box-shadow: inset 0 0 0 1px var(--pc); background: color-mix(in srgb, var(--pc) 13%, transparent); font-weight: 700; }
+.db-tab-short { display: none; }
+.db-tab-n { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: color-mix(in srgb, var(--pc) 24%, transparent); font-size: 12px; font-weight: 700; }
+.md-typeset .db-mode { margin: 14px 0 20px; padding-left: 12px; border-left: 3px solid var(--pc); }
+.db-split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px; align-items: start; }
+.db-week { margin-bottom: 20px; }
+.db-week-head { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; padding-bottom: 6px; border-bottom: 2px solid var(--pc); }
+.db-week-head b { font-size: 16px; line-height: 1.3; }
+.db-week-head span { font-size: 13px; color: var(--quiet); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.md-typeset .db-week ul { list-style: none; margin: 0; padding: 0; }
+.md-typeset .db-week ul li { margin: 0; }
+.db-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 7px 8px; border-bottom: 1px solid var(--line); font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.db-row:hover { background: var(--soft); }
+.db-row[data-on] { background: color-mix(in srgb, var(--pc) 14%, transparent); font-weight: 600; }
+.db :is(button, a, summary):focus-visible { outline: 2px solid var(--pc); outline-offset: 2px; }
+.db-tick { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--quiet); }
+.db-tick.doing { border-color: var(--pc); background: linear-gradient(90deg, var(--pc) 50%, transparent 50%); }
+.db-tick.done { border-color: var(--pc); background: var(--pc); }
+.db-n { flex: none; width: 2.2em; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--quiet); }
+.db-label { flex: 1; }
+
+/* The lesson card */
+.db-side { position: sticky; top: 64px; }
+.db-card { border: 1px solid var(--line); border-top: 6px solid var(--pc); border-radius: 12px; padding: 22px 24px; }
+.db-card[hidden] { display: none; }
+.md-typeset .db-card p { margin: 0 0 14px; }
+.md-typeset .db-card ul { margin: 0 0 14px; }
+.md-typeset .db-crumb { font-size: 13px; color: var(--quiet); }
+.db-title { display: flex; align-items: center; gap: 14px; margin: -4px 0 10px; }
+.db-big { font-size: 46px; font-weight: 800; line-height: 1; color: var(--pc); font-variant-numeric: tabular-nums; }
+.md-typeset .db-title h3 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.2; }
+.db-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.db-pill { padding: 1px 9px; border: 1px solid var(--pc); border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.db-pill.ok { border-color: var(--ll-ok); color: var(--ll-ok); }
+.db-lab { margin-bottom: 14px; padding: 14px 16px; border-radius: 10px; background: var(--soft); }
+.md-typeset .db-lab p { margin: 4px 0 0; }
+.db-muted { color: var(--quiet); }
+.db-box { margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.db-box-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.db-copy { min-height: 34px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 7px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; }
+.db-copy:hover { border-color: var(--ink); }
+.md-typeset .db-box pre { margin: 0; padding: 12px 14px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; background: none; color: var(--ink); }
+.md-typeset details.db-log { margin: 0; padding: 0; border: 0; box-shadow: none; background: none; font-size: 15px; }
+.md-typeset details.db-log > summary { margin: 0 0 10px; padding: 6px 0 6px 22px; background: none; font-weight: 600; }
+.md-typeset details.db-log > summary::before { left: 0; top: 9px; width: 16px; height: 16px; background: var(--quiet); }
+.md-typeset details.db-log > summary::after { display: none; }
+.md-typeset .db-note { font-size: 14px; color: var(--quiet); }
+
+/* Activity */
+.db-activity { max-width: 620px; }
+.db-months, .db-grid { display: grid; grid-template-columns: repeat(26, minmax(0, 1fr)); gap: 3px; }
+.db-months { margin-bottom: 4px; font-size: 12px; color: var(--quiet); }
+.db-grid { grid-template-rows: repeat(7, auto); grid-auto-flow: column; }
+.db-sq { aspect-ratio: 1; border-radius: 3px; background: var(--empty); }
+.db-sq.l1 { background: color-mix(in srgb, var(--ll-fill) 50%, var(--empty)); }
+.db-sq.l2 { background: color-mix(in srgb, var(--ll-fill) 75%, var(--empty)); }
+.db-sq.l3 { background: var(--ll-fill); }
+.db-sq.future { opacity: .5; }
+.db-sq.today { outline: 2px solid var(--ink); }
+
+@media (max-width: 860px) {
+  .db-top { grid-template-columns: minmax(0, 1fr); }
+  .db-split { grid-template-columns: minmax(0, 1fr); }
+  .db-side { display: none; }
+  .db-card { margin: 10px 0 14px; padding: 16px; font-weight: 400; }
+  .db-row[data-on] { scroll-margin-top: 64px; }
+}
+@media (max-width: 480px) {
+  .md-typeset .db-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .db-leg { flex: 1 1 calc(50% - 8px) !important; }
+  .db-tab-long { display: none; }
+  .db-tab-short { display: inline; }
+  .db-tabs button { font-size: 14px; padding: 5px 10px; }
+}
