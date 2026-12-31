@@ -4,7 +4,7 @@
 
 [:material-file-download-outline: Download PDF](resume.pdf){ .md-button }
 
-Infrastructure engineer with 17+ years running production private clouds on OpenStack (Kolla-Ansible), Ceph, Kubernetes and Linux. Deploys and upgrades clouds, keeps distributed storage healthy, resolves production incidents end to end, and builds the monitoring and automation that make operations predictable. US Marine Corps veteran and CISSP, now expanding into CI/CD, infrastructure as code, GitOps and AI-assisted operations, and [learning in public](index.md).
+Infrastructure engineer with 17+ years running production private clouds on OpenStack (Kolla-Ansible), Ceph, Kubernetes and Linux. Deploys and upgrades clouds, keeps distributed storage healthy, resolves production incidents end to end, and builds the monitoring and automation that make operations predictable. Covers the security side of operations too: vulnerability response, host forensics and access hardening. US Marine Corps veteran and CISSP, now expanding into CI/CD, infrastructure as code, GitOps and AI-assisted operations, and [learning in public](index.md).
 
 <div class="ll-stats">
 <div><span>17+</span>years in infrastructure</div>
@@ -22,6 +22,9 @@ Infrastructure engineer with 17+ years running production private clouds on Open
 - Deploy, upgrade and harden production OpenStack clouds with Kolla-Ansible for enterprise customers, across compute, networking, block storage, images, identity and load balancing.
 - Run the Ceph clusters behind them: OSD lifecycle, CRUSH and placement-group tuning, rebalancing, capacity planning and safe decommissioning.
 - Resolve production incidents across Nova, Neutron, Glance, Keystone, Octavia, Cinder and Horizon, from first symptom to root cause and customer-ready findings.
+- Review vulnerability assessments and coordinate the response across customer clouds: confirm what's exposed, contain it, notify customers, and plan patching around production.
+- Investigate security events on cloud hosts: collect and centralize evidence, build timelines from logs, and write findings that customers and engineers can act on.
+- Tighten access to cloud control planes with host firewall allow-lists and custom least-privilege OpenStack roles.
 - Built a cloud health tool that reports OpenStack service state and resource use in real time, giving engineers one view of a cloud during triage.
 - Wrote the runbook for Keystone single sign-on with Microsoft Entra ID over OIDC, then turned it into a reusable playbook for customer federation rollouts.
 - Building an AI-assisted OpenStack and Ceph triage assistant, tested on a lab cloud.
@@ -73,7 +76,8 @@ Infrastructure engineer with 17+ years running production private clouds on Open
 | Storage | Ceph (BlueStore, RGW, CRUSH, PG autoscaler), capacity planning |
 | Observability | Prometheus, Grafana, Loki, dashboards and alerting |
 | Networking | TCP/IP, Neutron/OVS L3, VRRP, IPsec VPN, load balancing (Octavia) |
-| Identity and security | Keystone federation (OIDC, SAML), Entra ID, Okta, OAuth, LDAP/SSSD, TLS, system hardening |
+| Security | Vulnerability assessment and response, host forensics, log analysis, nftables, RBAC policy, Barbican, TLS, Linux hardening |
+| Identity | Keystone federation (OIDC, SAML), MFA, Entra ID, Okta, OAuth, LDAP/SSSD |
 | Automation | Python, Bash, Ansible, Terraform, CI/CD · **building now:** GitHub Actions, Helm, Argo CD ([progress](skills.md)) |
 
 ## Projects
