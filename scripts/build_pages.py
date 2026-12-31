@@ -64,6 +64,7 @@ class Day:
     step: str = ""  # self-contained Python for a "step through it" Python Tutor link
     pitfall: str = ""  # the most common mistake
     checks: list[dict] = field(default_factory=list)  # [{"q": ..., "a": ...}]: test yourself
+    secure: dict | None = None  # a security step on this topic: {title, why, do} plus optional run, lang, see, time
     reading: list[dict] = field(default_factory=list)  # up to two links
     project: bool = False
     no_ai: bool = False
@@ -161,6 +162,8 @@ def validate(plan: dict, progress: dict, weeks: list[Week]) -> list[str]:
             errors.append(f"day {d.id}: every check needs both q and a")
         if d.example is not None and not (isinstance(d.example, dict) and d.example.get("code")):
             errors.append(f"day {d.id}: example needs lang and code")
+        if d.secure is not None and not all(d.secure.get(k) for k in ("title", "why", "do")):
+            errors.append(f"day {d.id}: secure needs a title, why and do")
         if len(d.reading) > 2:
             errors.append(f"day {d.id}: keep reading to 2 links")
         if len(d.watch_first) > 3:
@@ -170,6 +173,9 @@ def validate(plan: dict, progress: dict, weeks: list[Week]) -> list[str]:
             if ref not in day_ids and ref not in week_keys:
                 errors.append(f"skill {s['id']} points at unknown day or week '{ref}'")
 
+    for step in (plan.get("security") or {}).get("build") or []:
+        if step["day"] not in day_ids:
+            errors.append(f"security.build points at unknown day '{step['day']}'")
     for c in certs:
         if c["after"] not in week_keys:
             errors.append(f"cert {c['id']}: 'after' points at unknown week '{c['after']}'")
@@ -395,6 +401,18 @@ def watch_block(d: Day) -> list[str]:
     return out
 
 
+def secure_block(d: Day) -> str:
+    """The security step for a lesson, boxed so it reads as its own small task. Also watch-it-first."""
+    s = d.secure
+    body = []
+    if s.get("run"):
+        body.append(f'```{s.get("lang", "bash")} title="Run it"\n{s["run"].rstrip()}\n```\n')
+    if s.get("see"):
+        body.append(f'```text title="What you\'ll see"\n{s["see"].rstrip()}\n```\n')
+    body += [f"**Why it matters.** {s['why']}\n", f"**Do it.** {s['do']}"]
+    return f'!!! example "Security step: {s["title"]} · {s.get("time", "15–20 min")}"\n\n' + indent("\n".join(body)) + "\n"
+
+
 def reading_line(reading: list[dict]) -> str:
     links = [f"[{r['title']}]({r['url']})" if r.get("url") else r["title"] for r in reading]
     return ("**Read:** " + " · ".join(links) + "\n") if links else ""
@@ -460,6 +478,8 @@ def render_lesson(d: Day, w: Week, progress: dict, s) -> str:
     out.append(f"**Do it.** {d.lab}\n")
     for c in d.checks:
         out.append(f'??? question "Check yourself: {c["q"]}"\n\n    {c["a"]}\n')
+    if d.secure:
+        out.append(secure_block(d))
     out.append(reading_line(d.reading))
     out.append(prompt_block("Claude prompt", learning_prompt(d, w.phase["mode"])))
     if entry.get("note") or entry.get("link"):
@@ -505,7 +525,8 @@ def render_plan_index(plan: dict, weeks: list[Week], progress: dict, st: dict) -
         "to **watch it yourself** (`bash -x`, `--diff`, `tofu plan`, `kubectl get -w`…), and for Python a "
         "**Python Tutor** link that steps through the code line by line. Then a **diagram**, **what just happened**, "
         "**how it works**, the classic mistake to **watch out** for, one **do it** lab, and **check yourself** "
-        "questions with hidden answers. Outputs are samples from a lab cloud; your names and numbers will differ.\n",
+        "questions with hidden answers. Most lessons end with a boxed **security step** on the same topic "
+        "([all of them](../security.md)). Outputs are samples from a lab cloud; your names and numbers will differ.\n",
         "## Dates move with you\n",
         "Miss a session and it moves to your next free day; catch-up weeks absorb the slip. Work ahead on any day, "
         "weekends included, and log it with the real date: everything after moves up, finish date too "
@@ -548,6 +569,7 @@ def stats(plan: dict, weeks: list[Week], progress: dict) -> dict:
     skills = progress.get("skills") or {}
     inter = [s for s in plan["skills"] if s["tier"] == "Intermediate"]
     devops = [s for s in plan["skills"] if s["tier"] == "DevOps"]
+    security = [s for s in plan["skills"] if s["tier"] == "Security"]
     return {
         "days_total": len(days),
         "days_done": sum(is_done(progress, d) for d in days),
@@ -559,6 +581,8 @@ def stats(plan: dict, weeks: list[Week], progress: dict) -> dict:
         "inter_total": len(inter),
         "devops_ready": sum(1 for s in devops if (skills.get(s["id"]) or {}).get("level", 0) >= 2),
         "devops_total": len(devops),
+        "security_ready": sum(1 for s in security if (skills.get(s["id"]) or {}).get("level", 0) >= 2),
+        "security_total": len(security),
     }
 
 
@@ -596,7 +620,8 @@ def journal(weeks: list[Week], progress: dict, limit: int | None = None) -> list
 def render_home(plan: dict, weeks: list[Week], progress: dict, today: dt.date, st: dict) -> str:
     prof = progress.get("profile") or {}
     s = stats(plan, weeks, progress)
-    links = ["[Resume](resume.md)", "[Projects](projects/index.md)", "[The plan](plan/index.md)", "[Certifications](certs.md)",
+    links = ["[Resume](resume.md)", "[Projects](projects/index.md)", "[Security](security.md)", "[The plan](plan/index.md)",
+             "[Certifications](certs.md)",
              "[Calendar feed](schedule.ics)"]
     if prof.get("github"):
         links.append(f"[GitHub]({prof['github']})")
@@ -659,9 +684,10 @@ def render_skills(plan: dict, weeks: list[Week], progress: dict) -> str:
             where[d.id] = (f"Day {d.n}", f"plan/{w.slug}.md#day-{d.n}")
     s = stats(plan, weeks, progress)
     out = ["# Skills\n",
-           f"**{s['inter_ready']} of {s['inter_total']}** intermediate Python skills and "
-           f"**{s['devops_ready']} of {s['devops_total']}** DevOps skills at level 2 or higher. "
-           "The goal is every skill in those two tables at level 2+, each with a link to code that proves it.\n",
+           f"**{s['inter_ready']} of {s['inter_total']}** intermediate Python, "
+           f"**{s['devops_ready']} of {s['devops_total']}** DevOps and "
+           f"**{s['security_ready']} of {s['security_total']}** security skills at level 2 or higher. "
+           "The goal is every skill in those three tables at level 2+, each with a link to work that proves it.\n",
            "Levels: " + " · ".join(f"{dots(i)} {label}" for i, label in enumerate(LEVELS)) + "\n"]
     tiers = list(dict.fromkeys(sk["tier"] for sk in plan["skills"]))
     for tier in tiers:
@@ -725,6 +751,36 @@ def render_certs(plan: dict, weeks: list[Week], progress: dict, sessions: list) 
     return "\n".join(out)
 
 
+def render_security(plan: dict, weeks: list[Week], progress: dict) -> str:
+    """How security runs through the plan. Never lists findings: those stay in a private repo."""
+    data = plan.get("security") or {}
+    where = {d.id: (w, d) for w in weeks for d in w.days}
+    link = lambda day_id: "[Week {0.n} · {1.title}](plan/{0.slug}.md#day-{1.n})".format(*where[day_id])
+    steps = [(w, d) for w in weeks for d in w.days if d.secure]
+    done = sum(is_done(progress, d) for _, d in steps)
+    out = ["# Security\n", f"{data.get('intro', '')}\n", f"**{done} of {len(steps)}** security steps done.\n",
+           mermaid('flowchart LR\n'
+                   '  A["Check<br>a step in most lessons"] --> B["Log it<br>private repo"] --> C["Decide<br>what matters first"]\n'
+                   '  C --> D["Fix it<br>in code"] --> E["Scan again<br>prove it\'s gone"] --> A')]
+    if data.get("tools"):
+        out += ["## Tools\n", "| Looking at | Tool | What it shows |", "| --- | --- | --- |"]
+        out += [f"| {cell(x['look'])} | [{cell(x['tool'])}]({x['url']}) | {cell(x['why'])} |" for x in data["tools"]]
+        out.append("")
+    if data.get("build"):
+        out += ["## The tool that ties it together\n",
+                "`vulntriage` starts as a small Python class and gets a new part every few weeks:\n"]
+        out += [f"{n}. {x['what']} · {link(x['day'])}" for n, x in enumerate(data["build"], 1)]
+        out.append("")
+    if data.get("rules"):
+        out += ["## Ground rules\n", *[f"- {r}" for r in data["rules"]], ""]
+    out += ["## Every step\n", "| Week | Security step | In the lesson |", "| --- | --- | --- |"]
+    for w, d in steps:
+        title = "Requirements for the project" if str(d.secure.get("time", "")).startswith("part of") else d.secure["title"]
+        mark = "✓ " if is_done(progress, d) else ""
+        out.append(f"| {w.n} | {mark}{cell(title)} | [{cell(d.title)}](plan/{w.slug}.md#day-{d.n}) |")
+    return "\n".join(out) + "\n"
+
+
 def render_projects(weeks: list[Week], progress: dict) -> str:
     out = ["# Projects\n",
            "Built during the program, each with a README and tests. Case studies go in `docs/projects/` "
@@ -782,6 +838,7 @@ def render_nav(weeks: list[Week], plan: dict) -> str:
         '  { "Home" = "index.md" },',
         '  { "Resume" = "resume.md" },',
         '  { "Projects" = "projects/index.md" },',
+        '  { "Security" = "security.md" },',
         '  { "Progress" = ["progress.md", { "Skills" = "skills.md" }, { "Certifications" = "certs.md" }] },',
         '  { "Plan" = [',
         '    "plan/index.md",',
@@ -852,6 +909,7 @@ def main(argv: list[str] | None = None) -> int:
         DOCS / "progress.md": render_progress(plan, weeks, progress, sessions, st),
         DOCS / "skills.md": render_skills(plan, weeks, progress),
         DOCS / "certs.md": render_certs(plan, weeks, progress, sessions),
+        DOCS / "security.md": render_security(plan, weeks, progress),
         DOCS / "projects" / "index.md": render_projects(weeks, progress),
         DOCS / "plan" / "index.md": render_plan_index(plan, weeks, progress, st),
         DOCS / "plan" / "prep.md": render_prep(plan, progress),

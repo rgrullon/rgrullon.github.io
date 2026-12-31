@@ -48,6 +48,10 @@ certs:
   # after you pass: { status: passed, date: 2027-10-14, link: "https://www.credly.com/badges/..." }
 ```
 
+## Security
+
+The Security page is built from two places in `data/plan.yaml`: the `secure:` step inside each lesson, and the `security:` block (tools, ground rules, how `vulntriage` grows). It never lists findings. Those go in a separate private repo, `security-lab`, and only fixed ones get written up here.
+
 ## How a lesson is built
 
 Every lesson is **watch it first**: you see it run before you read why. The fields in `data/plan.yaml`, in the order they appear on the page:
@@ -65,6 +69,7 @@ Every lesson is **watch it first**: you see it run before you read why. The fiel
 | `pitfall` | **Watch out** | The classic mistake |
 | `lab` | **Do it** | Your hands-on task |
 | `checks` | **Check yourself** | Questions with the answers folded away |
+| `secure` | **Security step** | A 15–20 minute security task on the same topic: `title`, `why`, `do`, plus optional `run`, `lang`, `see` and `time` |
 | `reading` | **Read** | Two links at most, for after you've seen it work |
 
 Only `id`, `title` and `lab` are required, so you can add a quick lesson and fill it in later. Python Tutor runs only plain Python (no files, network or subprocess), so `step` code uses inline sample data.
@@ -114,7 +119,7 @@ GitHub turns off scheduled workflows in public repos after 60 days with no commi
 | `docs/resume.md` | Resume | You |
 | `docs/projects/*.md` | Case studies (copy `templates/case-study.md`) | You |
 | `docs/posts/` | Posts | You |
-| `scripts/build_pages.py` | Generates Home, Progress, Skills, Projects and Plan pages | Week 18 reading lab: read it and explain it |
+| `scripts/build_pages.py` | Generates Home, Progress, Skills, Security, Projects and Plan pages | Week 18 reading lab: read it and explain it |
 | `scripts/timeline.py` | Planned vs moved dates, and the calendar feed | Read it alongside build_pages.py |
 | `scripts/notify.py` | Daily push and email reminder | Secrets only, no edits needed |
 | `zensical.toml` | Site config. The nav between the GENERATED markers is rewritten by the script | You, outside the markers |
